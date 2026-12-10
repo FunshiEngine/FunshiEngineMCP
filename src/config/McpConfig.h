@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 namespace funshi::mcp::config {
@@ -12,6 +13,8 @@ struct McpConfig {
     int processTimeoutMs = 120000;
 };
 
+std::filesystem::path resolveFunshiHome();
+std::string discoverCliFromRegistry(const std::filesystem::path& funshiHome);
 McpConfig loadFromEnvironment();
 
 } // namespace funshi::mcp::config

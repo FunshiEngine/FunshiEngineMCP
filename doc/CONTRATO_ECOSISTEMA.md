@@ -35,8 +35,8 @@ Todas las herramientas resuelven la raíz compartida en este orden exacto:
 │   ├── app-config.json       # Configuración FunshiEngineAI
 │   ├── chats.json
 │   └── system_prompt.md
-├── models/                   # texto/ (GGUF compartido AI/CLI), embeddings/, voz/, voces/
-├── bin/                      # Binarios gestionados compartidos (llama-server, whisper-cli, sherpa-onnx)
+├── models/                   # texto/ (GGUF compartido AI/CLI), embeddings/, voz/, voces/, imagen/ (SDXL + LoRA)
+├── bin/                      # Binarios gestionados compartidos (llama-server, whisper-cli, sherpa-onnx, sd)
 └── runtime/                  # Archivos efímeros de instancias activas
 ```
 
@@ -66,7 +66,9 @@ Cada herramienta escribe su propio archivo con escritura atómica (`.tmp` + `ren
   ```
   Envía una solicitud JSON por línea en `stdin` (`{"id":1,"command":"project.list","args":{}}`) y lee una respuesta JSON por línea en `stdout`.
 - **Editor (`FunshiEngineGL`)**: lee `<FUNSHI_HOME>/registry/engine.json` (`executable`, `dataDir`), con respaldo a `ubicacion-motor.json`.
-- **Autodescubrimiento por `FunshiEngineAI`**: al arrancar, `FunshiEngineAI` lee `<FUNSHI_HOME>/registry/mcp.json` y, si el binario existe y `transport == "stdio"`, registra automáticamente el servidor `funshi-engine` (sin pisar configuraciones manuales).
+- **Assets (`FunshiAssets`)**: publica `<FUNSHI_HOME>/registry/assets.json` (`command`, `args: ["--serve-jsonl"]`, `transport: "jsonl-stdio"`, `capabilities`). `FunshiEngineAI` lo autodescubre para el estudio de Pixel Art sin depender de un proyecto abierto.
+- **Autodescubrimiento por `FunshiEngineAI`**: al arrancar, `FunshiEngineAI` publica `<FUNSHI_HOME>/registry/ai.json` (anunciando `args: ["--asset-worker"]`, `transport: "jsonl-stdio"`, `capabilities: ["pixel.agent", "pixel.diffusion", "pixel.hybrid"]`) y lee `<FUNSHI_HOME>/registry/mcp.json`; si el binario existe y `transport == "stdio"`, registra automáticamente el servidor `funshi-engine` (sin pisar configuraciones manuales).
+- **Puente dinámico en `FunshiEngineMCP`**: al iniciar, consulta `FunshiCLI command.schema` sobre la sesión persistente `--serve-jsonl` para exponer todos los comandos (incluidos `asset.pixel.*` y `asset.terrain.*`) con sus esquemas JSON reales.
 
 ---
 
