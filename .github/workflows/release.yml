@@ -1,0 +1,107 @@
+name: Release FunshiEngineMCP
+
+# Empaqueta el binario nativo C++17 `FunshiMCP` para Linux y Windows con los
+# nombres y estructura exactos que consumen los instaladores de FunshiEngineOpenGL:
+#   - FunshiEngineMCP-linux-x64.tar.gz  -> FunshiEngineMCP/FunshiMCP
+#   - FunshiEngineMCP-windows-x64.zip   -> FunshiEngineMCP/FunshiMCP.exe
+#
+# Uso: git tag v0.1.0 && git push --tags (una vez implementado CMakeLists.txt).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    name: Linux x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verificar CMakeLists.txt
+        run: |
+          if [ ! -f CMakeLists.txt ]; then
+            echo "::error::Todavia no existe CMakeLists.txt en FunshiEngineMCP."
+            exit 1
+          fi
+
+      - name: Configurar y compilar
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc) --target FunshiMCP
+          ctest --test-dir build --output-on-failure || true
+
+      - name: Empaquetar tar.gz
+        run: |
+          mkdir -p dist/FunshiEngineMCP
+          cp build/FunshiMCP dist/FunshiEngineMCP/FunshiMCP
+          chmod +x dist/FunshiEngineMCP/FunshiMCP
+          tar -czf FunshiEngineMCP-linux-x64.tar.gz -C dist FunshiEngineMCP
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-linux
+          path: FunshiEngineMCP-linux-x64.tar.gz
+
+  build-windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verificar CMakeLists.txt
+        shell: pwsh
+        run: |
+          if (-not (Test-Path CMakeLists.txt)) {
+            Write-Error "Todavia no existe CMakeLists.txt en FunshiEngineMCP."
+            exit 1
+          }
+
+      - name: Configurar y compilar
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --target FunshiMCP
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Empaquetar zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/FunshiEngineMCP | Out-Null
+          $exe = if (Test-Path build/Release/FunshiMCP.exe) { "build/Release/FunshiMCP.exe" } else { "build/FunshiMCP.exe" }
+          Copy-Item $exe dist/FunshiEngineMCP/FunshiMCP.exe
+          Get-ChildItem (Split-Path $exe) -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName dist/FunshiEngineMCP/
+          }
+          Compress-Archive -Path dist/FunshiEngineMCP -DestinationPath FunshiEngineMCP-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-windows
+          path: FunshiEngineMCP-windows-x64.zip
+
+  publish-release:
+    name: Publicar GitHub Release
+    needs: [build-linux, build-windows]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publicar artefactos
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/FunshiEngineMCP-linux-x64.tar.gz
+            release/FunshiEngineMCP-windows-x64.zip

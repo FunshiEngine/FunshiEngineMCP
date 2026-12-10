@@ -1,0 +1,24 @@
+# Local working artifacts (skills, analysis, integration plans)
+.local/
+
+# Build
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.out
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
