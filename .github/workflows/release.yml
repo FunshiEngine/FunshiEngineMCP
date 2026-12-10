@@ -33,7 +33,7 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j$(nproc) --target FunshiMCP
-          ctest --test-dir build --output-on-failure || true
+          ctest --test-dir build --output-on-failure --no-tests=ignore
 
       - name: Empaquetar tar.gz
         run: |
@@ -68,7 +68,7 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --target FunshiMCP
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --no-tests=ignore
 
       - name: Empaquetar zip
         shell: pwsh
