@@ -120,6 +120,7 @@ El ejecutable queda en `build/FunshiMCP` (Linux) o `build/Release/FunshiMCP.exe`
 
 ```
 FunshiMCP [--stdio | --http] [--host H] [--port P] [--token T] [--allow-origin O]
+          [--oauth] [--clave C] [--public-url U]
           [--data-dir D] [--funshi-home H] [--read-only] [--register] [--version]
 ```
 
@@ -164,11 +165,99 @@ sesiones ni stream del servidor. Solicitudes de la era `2026-07-28` necesitan lo
 fuera de `127.0.0.1` hace falta `--token` (o `FUNSHI_MCP_TOKEN`), y el cliente manda
 `Authorization: Bearer <token>`.
 
+Sin `--token` ni `--oauth` el servidor rechaza con 403 todo lo que llegue a traves de un proxy o tunel
+(encabezados `X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP` o un `Host` que no sea local), asi un tunel
+abierto por error no deja el servidor sin proteccion.
+
+## Conectarlo desde Claude, ChatGPT y otros por internet
+
+Claude (claude.ai, Desktop y la app del celular, cuando usan un *conector personalizado*) y ChatGPT llaman al
+servidor MCP desde sus propios servidores, no desde tu computadora. Por eso necesitan una URL publica con
+HTTPS y piden OAuth. FunshiMCP trae las dos partes:
+
+- `--oauth` activa un servidor OAuth 2.1 propio y minimo: metadatos (RFC 9728 y RFC 8414), registro dinamico
+  de clientes (RFC 7591), codigo de autorizacion con PKCE `S256` y tokens de refresco que rotan. Para
+  autorizar a un cliente hay que escribir la **clave de acceso** en una pagina del propio servidor. La clave
+  sale por stderr al arrancar; se genera una nueva cada vez, salvo que la fijes con `--clave` o
+  `FUNSHI_MCP_CLAVE` (minimo 12 caracteres). Cinco claves equivocadas bloquean la pagina un minuto.
+- `scripts/exponer.sh` (Linux y macOS) y `scripts/exponer.ps1` (Windows) abren un tunel gratuito y arrancan
+  el servidor con `--oauth` apuntando a esa URL. Por defecto usan un
+  [quick tunnel de Cloudflare](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+  (`cloudflared`, gratis y sin cuenta). Con `--ngrok` / `-Ngrok` usan [ngrok](https://ngrok.com) (gratis con
+  cuenta y authtoken). Los scripts no instalan nada: si falta la herramienta dicen como instalarla.
+
+```bash
+scripts/exponer.sh                  # Cloudflare
+scripts/exponer.sh -- --read-only   # lo que va despues de -- llega a FunshiMCP
+scripts/exponer.sh --ngrok
+```
+
+```powershell
+.\scripts\exponer.ps1
+.\scripts\exponer.ps1 -Ngrok --read-only
+```
+
+El script imprime la URL del servidor (`https://<algo>.trycloudflare.com/mcp`) y la clave de acceso. Con
+otro tunel o un proxy propio: arranca el tunel hacia `http://127.0.0.1:8765` y despues
+`FunshiMCP --http --oauth --public-url https://<tu-url>`.
+
+### claude.ai, Claude Desktop y la app del celular
+
+1. En claude.ai: **Settings → Connectors → Add custom connector** (en una organizacion, lo agrega un admin).
+2. Pega la URL terminada en `/mcp`. Deja vacios *OAuth Client ID* y *Secret*: Claude se registra solo.
+3. Se abre la pagina de FunshiMCP: escribe la clave de acceso y toca **Permitir**.
+
+El conector queda en la cuenta, asi que tambien aparece en Claude Desktop y en el celular. Claude corta
+cada resultado de herramienta en unos 150.000 caracteres y cada llamada en 4 minutos.
+
+### ChatGPT
+
+Hace falta el modo desarrollador de ChatGPT en la web (segun el plan de la cuenta).
+
+1. Abri [chatgpt.com/plugins](https://chatgpt.com/plugins), toca **+** y elegi **Add custom MCP server**.
+2. Pone un nombre, pega en *Server URL* la URL terminada en `/mcp` y elegi **OAuth** como autenticacion.
+3. Acepta el aviso de riesgo y toca **Create as a plugin**. Despues instala el plugin.
+4. Cuando se abra la pagina de FunshiMCP, escribe la clave y toca **Permitir**.
+
+ChatGPT pide confirmacion antes de cada herramienta que escribe; las que solo leen estan marcadas con
+`readOnlyHint`.
+
+### Claude Code y otros clientes
+
+En la misma maquina conviene stdio (ver arriba). Para uno remoto:
+
+```bash
+claude mcp add --transport http funshi-engine https://<algo>.trycloudflare.com/mcp
+```
+
+Claude Code abre el navegador para escribir la clave. Cualquier cliente con OAuth para MCP funciona igual; uno
+sin OAuth puede usar `--token` y mandar `Authorization: Bearer <token>`.
+
+### Que queda expuesto y que riesgos tiene
+
+- **Todas las herramientas**: listar, crear y editar proyectos, escribir y borrar archivos en `src<Nombre>`,
+  leer diagnosticos y generar assets, en las carpetas de datos de tu usuario. Quien tenga la URL **y** la
+  clave puede hacer todo eso. Con `--read-only` solo quedan las herramientas que leen.
+- **La URL es publica.** Cualquiera que la conozca llega a la pagina de autorizacion. Sin la clave no entra,
+  pero no compartas ninguna de las dos. Usa una clave larga si la fijas.
+- **Lo que autorizas sigue entrando** mientras el servidor este prendido: el token de acceso dura una hora y
+  el de refresco 30 dias. Se guardan solo en memoria: al cerrar FunshiMCP todos los clientes pierden acceso y
+  hay que autorizarlos de nuevo.
+- **El tunel corre mientras el script este abierto.** Cerralo con Ctrl+C cuando termines.
+- El quick tunnel de Cloudflare cambia de URL en cada arranque (hay que editar el conector), no garantiza
+  disponibilidad y es para pruebas. Para una URL fija, un tunel con nombre de Cloudflare (cuenta y dominio
+  propios) o el dominio gratuito de ngrok.
+- El trafico pasa por Cloudflare o ngrok, que terminan el HTTPS: ven el contenido de las solicitudes.
+- ngrok gratis muestra una pagina de aviso la primera vez que se abre la URL en el navegador; hay que tocar
+  *Visit Site* para llegar a la pagina de autorizacion.
+
 ## Pruebas
 
 - `funshi-mcp-tests`: protocolo en las dos eras, errores JSON-RPC, validador de esquemas, rutas que intentan
   salir del proyecto, cada herramienta (verificando que `structuredContent` cumpla su `outputSchema`),
-  recursos, prompts, reglas del endpoint HTTP y una vuelta real por socket.
+  recursos, prompts, reglas del endpoint HTTP, el flujo OAuth completo (metadatos, registro, clave,
+  bloqueo, PKCE, refresco y vencimiento), el rechazo de tuneles sin autenticacion y una vuelta real por
+  socket.
 - `funshi-mcp-e2e`: lanza el binario por stdio como un cliente, crea un proyecto y un sonido, y prueba
   `--version` y `--register`.
 
@@ -184,6 +273,10 @@ Especificacion:
   [herramientas](https://modelcontextprotocol.io/specification/2026-07-28/server/tools),
   [recursos](https://modelcontextprotocol.io/specification/2026-07-28/server/resources) y
   [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts).
+- [Autorizacion de MCP](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization),
+  [OAuth 2.1](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), RFC 9728, RFC 8414, RFC 7591 y
+  RFC 7636; requisitos de [conectores de Claude](https://claude.com/docs/connectors/building) y del
+  [modo desarrollador de ChatGPT](https://developers.openai.com/api/docs/guides/developer-mode).
 - [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18) y
   [2025-03-26](https://modelcontextprotocol.io/specification/2025-03-26) para la compatibilidad con
   `initialize`.
