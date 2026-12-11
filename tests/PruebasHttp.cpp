@@ -3,7 +3,9 @@
 
 #include <thread>
 
+#include "auth/Cuentas.h"
 #include "transporte/Http.h"
+#include "transporte/OAuth.h"
 #include "util/Sockets.h"
 #include "util/Texto.h"
 
@@ -74,16 +76,24 @@ PRUEBA(http_origin_y_token) {
     h["origin"] = "https://atacante.example";
     VERIFICAR_IGUAL(procesarHttp(s, o, post(pedido, h)).estado, 200);
 
+    // Con cuentas: hace falta un token de una cuenta (aca, uno personal).
+    auto cuentas = auth::Cuentas::enMemoria();
+    std::string codigo, error, token;
+    VERIFICAR(cuentas->invitar("ana@ejemplo.com", false, 1000, codigo, error));
+    auth::Identidad id;
+    VERIFICAR(cuentas->completarInvitacion("ana@ejemplo.com", codigo, "una clave de prueba larga", 1000, id, error));
+    VERIFICAR(cuentas->crearTokenPersonal("ana@ejemplo.com", "prueba", 1000, token, error));
+    Autorizacion oauth(*cuentas, nullptr);
     OpcionesHttp conToken;
-    conToken.token = "secreto";
+    conToken.oauth = true;
     auto h2 = encabezadosModernos("server/discover");
-    RespuestaHttp r = procesarHttp(s, conToken, post(pedido, h2));
+    RespuestaHttp r = procesarHttp(s, conToken, post(pedido, h2), &oauth);
     VERIFICAR_IGUAL(r.estado, 401);
     VERIFICAR(r.encabezados.count("WWW-Authenticate") == 1);
     h2["authorization"] = "Bearer otro";
-    VERIFICAR_IGUAL(procesarHttp(s, conToken, post(pedido, h2)).estado, 401);
-    h2["authorization"] = "Bearer secreto";
-    VERIFICAR_IGUAL(procesarHttp(s, conToken, post(pedido, h2)).estado, 200);
+    VERIFICAR_IGUAL(procesarHttp(s, conToken, post(pedido, h2), &oauth).estado, 401);
+    h2["authorization"] = "Bearer " + token;
+    VERIFICAR_IGUAL(procesarHttp(s, conToken, post(pedido, h2), &oauth).estado, 200);
 }
 
 PRUEBA(http_notificacion_202) {

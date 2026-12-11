@@ -64,18 +64,6 @@ RespuestaHttp textoPlano(int estado, const std::string& texto) {
     return r;
 }
 
-bool iguales(const std::string& a, const std::string& b) {
-    // Comparacion en tiempo constante para el token.
-    unsigned char diferencia = a.size() == b.size() ? 0 : 1;
-    const std::size_t n = std::max(a.size(), b.size());
-    for (std::size_t i = 0; i < n; ++i) {
-        const unsigned char x = i < a.size() ? static_cast<unsigned char>(a[i]) : 0;
-        const unsigned char y = i < b.size() ? static_cast<unsigned char>(b[i]) : 0;
-        diferencia |= static_cast<unsigned char>(x ^ y);
-    }
-    return diferencia == 0;
-}
-
 // Host de un Origin "http://host:puerto" (sin corchetes para IPv6).
 bool origenLocal(const std::string& origen) {
     const auto sep = origen.find("://");
@@ -164,21 +152,21 @@ RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, con
     const auto q = ruta.find('?');
     if (q != std::string::npos) ruta = ruta.substr(0, q);
     const bool conOAuth = opciones.oauth && oauth != nullptr;
-    const bool conAutenticacion = conOAuth || !opciones.token.empty();
     const std::string base = urlBase(opciones, s);
+    Servidor* atiende = &servidor;
 
     if (conOAuth) {
         if (auto r = oauth->atender(s, ruta, base)) return *r;
     }
     if (ruta != "/mcp") return textoPlano(404, "No encontrado. El endpoint MCP es /mcp");
 
-    if (!conAutenticacion) {
+    if (!conOAuth) {
         // Sin autenticacion el servidor es solo para esta maquina: se rechaza lo
         // que llega por un tunel o proxy, y los Origin de otros sitios (DNS
         // rebinding desde una pagina web).
         if (vieneDeAfuera(s)) {
             return textoPlano(403, "Esta solicitud llego por un tunel o proxy y el servidor no tiene autenticacion. "
-                                   "Arranca FunshiMCP con --oauth (o --token) para exponerlo.");
+                                   "Arranca FunshiMCP con --oauth para exponerlo.");
         }
         const std::string origen = encabezado(s, "origin");
         if (!origen.empty() && !origenPermitido(opciones, origen)) {
@@ -191,18 +179,15 @@ RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, con
         if (auth.size() > prefijo.size() && texto::minusculas(auth.substr(0, prefijo.size())) == prefijo) {
             presentado = recortar(auth.substr(prefijo.size()));
         }
-        const bool valido = !presentado.empty() &&
-                            ((!opciones.token.empty() && iguales(presentado, opciones.token)) ||
-                             (conOAuth && oauth->tokenValido(presentado)));
-        if (!valido) {
+        const auto identidad = presentado.empty() ? std::nullopt : oauth->identidadDeToken(presentado, base);
+        if (!identidad) {
             RespuestaHttp r = textoPlano(401, "Falta el token de acceso o no es valido");
-            r.encabezados["WWW-Authenticate"] = conOAuth ? Autorizacion::desafio(base, !presentado.empty())
-                                                         : std::string("Bearer realm=\"FunshiEngine MCP\"");
+            r.encabezados["WWW-Authenticate"] = Autorizacion::desafio(base, !presentado.empty());
             return r;
         }
-        const std::string origen = encabezado(s, "origin");
-        if (!origen.empty() && !origenPermitido(opciones, origen) && !conOAuth) {
-            return textoPlano(403, "Origin no permitido: " + origen);
+        if (identidad->soloLectura) {
+            if (!opciones.servidorLectura) return textoPlano(403, "Esta cuenta es de solo lectura y el servidor no la admite");
+            atiende = opciones.servidorLectura;
         }
     }
     if (s.metodo != "POST") {
@@ -228,7 +213,7 @@ RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, con
     const bool esSolicitud = mensaje.is_object() && mensaje.contains("method") && mensaje.contains("id");
     if (!esSolicitud) {
         EstadoConexion estado;
-        const auto r = servidor.procesar(mensaje, estado);
+        const auto r = atiende->procesar(mensaje, estado);
         if (!r) {
             RespuestaHttp vacia;
             vacia.estado = 202;
@@ -279,7 +264,7 @@ RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, con
         }
     }
 
-    const auto respuesta = servidor.procesar(mensaje, estado);
+    const auto respuesta = atiende->procesar(mensaje, estado);
     if (!respuesta) {
         RespuestaHttp vacia;
         vacia.estado = 202;
@@ -307,10 +292,8 @@ std::string serializarRespuesta(const RespuestaHttp& r) {
     return salida;
 }
 
-ServidorHttp::ServidorHttp(Servidor& servidor, OpcionesHttp opciones)
-    : servidor_(servidor), opciones_(std::move(opciones)) {
-    if (opciones_.oauth) oauth_ = std::make_unique<Autorizacion>(opciones_.clave);
-}
+ServidorHttp::ServidorHttp(Servidor& servidor, OpcionesHttp opciones, Autorizacion* oauth)
+    : servidor_(servidor), opciones_(std::move(opciones)), oauth_(oauth) {}
 
 ServidorHttp::~ServidorHttp() {
     if (escucha_ != sockets::kInvalido) sockets::cerrar(escucha_);
@@ -409,7 +392,7 @@ void ServidorHttp::atenderConexion(sockets::Socket cliente) {
     }
     if (s.cuerpo.size() > largo) s.cuerpo.resize(largo);
 
-    responder(procesarHttp(servidor_, opciones_, s, oauth_.get()));
+    responder(procesarHttp(servidor_, opciones_, s, oauth_));
 }
 
 }  // namespace funshi::mcp::transporte

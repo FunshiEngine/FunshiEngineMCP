@@ -28,6 +28,9 @@ add_library(funshi_mcp_core STATIC
     ${SRC_DIR}/transporte/Stdio.cpp
     ${SRC_DIR}/transporte/Http.cpp
     ${SRC_DIR}/transporte/OAuth.cpp
+    ${SRC_DIR}/auth/Cuentas.cpp
+    ${SRC_DIR}/auth/Limites.cpp
+    ${SRC_DIR}/auth/Correo.cpp
     ${SRC_DIR}/herramientas/Catalogo.cpp
     ${SRC_DIR}/herramientas/Comun.cpp
     ${SRC_DIR}/herramientas/Proyectos.cpp
@@ -41,15 +44,22 @@ add_library(funshi_mcp_core STATIC
     ${SRC_DIR}/util/Sockets.cpp
     ${SRC_DIR}/util/Cripto.cpp
     ${SRC_DIR}/util/Entorno.cpp
+    ${SRC_DIR}/util/Argon2.cpp
+    ${SRC_DIR}/util/Cifrado.cpp
 )
 target_include_directories(funshi_mcp_core PUBLIC ${SRC_DIR})
 target_compile_definitions(funshi_mcp_core PUBLIC
     FUNSHI_MCP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(funshi_mcp_core PUBLIC
     funshi_mcp_motor
-    funshi_assets)
+    funshi_assets
+    funshi_mcp_monocypher)
+if(FUNSHI_MCP_CON_CURL)
+    target_link_libraries(funshi_mcp_core PRIVATE ${FUNSHI_MCP_CURL_TARGET})
+    target_compile_definitions(funshi_mcp_core PRIVATE FUNSHI_MCP_CON_CURL)
+endif()
 if(WIN32)
-    target_link_libraries(funshi_mcp_core PUBLIC ws2_32 bcrypt)
+    target_link_libraries(funshi_mcp_core PUBLIC ws2_32 bcrypt crypt32)
     target_compile_definitions(funshi_mcp_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     find_package(Threads REQUIRED)
@@ -75,7 +85,8 @@ if(FUNSHI_MCP_BUILD_TESTS)
         tests/PruebasProtocolo.cpp
         tests/PruebasHerramientas.cpp
         tests/PruebasHttp.cpp
-        tests/PruebasOAuth.cpp)
+        tests/PruebasOAuth.cpp
+        tests/PruebasCuentas.cpp)
     target_link_libraries(funshi-mcp-tests PRIVATE funshi_mcp_core)
     add_test(NAME funshi-mcp-tests COMMAND funshi-mcp-tests)
 
