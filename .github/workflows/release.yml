@@ -5,7 +5,7 @@ name: Release FunshiEngineMCP
 #   - FunshiEngineMCP-linux-x64.tar.gz  -> FunshiEngineMCP/FunshiMCP
 #   - FunshiEngineMCP-windows-x64.zip   -> FunshiEngineMCP/FunshiMCP.exe
 #
-# Uso: git tag v0.1.0 && git push --tags (una vez implementado CMakeLists.txt).
+# Uso: git tag v1.0.0 && git push --tags
 
 on:
   push:
@@ -19,21 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Verificar CMakeLists.txt
-        run: |
-          if [ ! -f CMakeLists.txt ]; then
-            echo "::error::Todavia no existe CMakeLists.txt en FunshiEngineMCP."
-            exit 1
-          fi
 
       - name: Configurar y compilar
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j$(nproc) --target FunshiMCP
-          ctest --test-dir build --output-on-failure --no-tests=ignore
+          cmake --build build -j$(nproc)
+          ctest --test-dir build --output-on-failure
 
       - name: Empaquetar tar.gz
         run: |
@@ -52,23 +43,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Verificar CMakeLists.txt
-        shell: pwsh
-        run: |
-          if (-not (Test-Path CMakeLists.txt)) {
-            Write-Error "Todavia no existe CMakeLists.txt en FunshiEngineMCP."
-            exit 1
-          }
 
       - name: Configurar y compilar
         shell: pwsh
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release --target FunshiMCP
-          ctest --test-dir build -C Release --output-on-failure --no-tests=ignore
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
 
       - name: Empaquetar zip
         shell: pwsh

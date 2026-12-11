@@ -68,7 +68,7 @@ Cada herramienta escribe su propio archivo con escritura atómica (`.tmp` + `ren
 - **Editor (`FunshiEngineGL`)**: lee `<FUNSHI_HOME>/registry/engine.json` (`executable`, `dataDir`), con respaldo a `ubicacion-motor.json`.
 - **Assets (`FunshiAssets`)**: publica `<FUNSHI_HOME>/registry/assets.json` (`command`, `args: ["--serve-jsonl"]`, `transport: "jsonl-stdio"`, `capabilities`). `FunshiEngineAI` lo autodescubre para el estudio de Pixel Art sin depender de un proyecto abierto.
 - **Autodescubrimiento por `FunshiEngineAI`**: al arrancar, `FunshiEngineAI` publica `<FUNSHI_HOME>/registry/ai.json` (anunciando `args: ["--asset-worker"]`, `transport: "jsonl-stdio"`, `capabilities: ["pixel.agent", "pixel.diffusion", "pixel.hybrid"]`) y lee `<FUNSHI_HOME>/registry/mcp.json`; si el binario existe y `transport == "stdio"`, registra automáticamente el servidor `funshi-engine` (sin pisar configuraciones manuales).
-- **Puente dinámico en `FunshiEngineMCP`**: al iniciar, consulta `FunshiCLI command.schema` sobre la sesión persistente `--serve-jsonl` para exponer todos los comandos (incluidos `asset.pixel.*` y `asset.terrain.*`) con sus esquemas JSON reales.
+- **`FunshiEngineMCP` nativo**: no lanza la CLI. Enlaza las mismas bibliotecas headless que usa el motor (`funshi_project_core`, `funshi_diagnostics_core`) y `funshi_assets`, así resuelve `FUNSHI_HOME`, `FunshiEngine-DATA` y los proyectos exactamente como el motor. `FunshiMCP --register` escribe `registry/mcp.json` con el mismo esquema que el instalador.
 
 ---
 

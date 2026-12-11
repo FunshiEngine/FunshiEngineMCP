@@ -1,0 +1,42 @@
+name: CI
+
+# Compila FunshiMCP y corre las pruebas (en proceso y de punta a punta por
+# stdio) en Linux con GCC y en Windows con MSVC, como el CI del motor.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.nombre }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nombre: Linux x64 (GCC)
+            os: ubuntu-latest
+          - nombre: Windows x64 (MSVC)
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUNSHI_MCP_BUILD_TESTS=ON
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Pruebas
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Version
+        shell: bash
+        run: |
+          if [ -f build/Release/FunshiMCP.exe ]; then build/Release/FunshiMCP.exe --version; else build/FunshiMCP --version; fi
