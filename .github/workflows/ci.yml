@@ -27,6 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Para probar el envio de correos por SMTP (en Windows se compila sola).
+      - name: Instalar libcurl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+
       - name: Configurar
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUNSHI_MCP_BUILD_TESTS=ON
 

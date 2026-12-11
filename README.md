@@ -100,7 +100,9 @@ los diagnosticos).
 ## Compilar
 
 Requisitos: CMake 3.16 o mas nuevo, un compilador C++17 (GCC, Clang o MSVC) y `git` (CMake descarga el motor
-en el tag `v0.6.3` y FunshiEngineAssets en un commit fijo).
+en el tag `v0.6.3`, FunshiEngineAssets y Monocypher en commits fijos). Para mandar correos por SMTP usa
+libcurl si esta (en Debian/Ubuntu, `libcurl4-openssl-dev`); en Windows la compila sola. Sin libcurl compila
+igual (`-DFUNSHI_MCP_CORREO=OFF`).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -119,9 +121,12 @@ El ejecutable queda en `build/FunshiMCP` (Linux) o `build/Release/FunshiMCP.exe`
 ## Usar
 
 ```
-FunshiMCP [--stdio | --http] [--host H] [--port P] [--token T] [--allow-origin O]
-          [--oauth] [--clave C] [--public-url U]
+FunshiMCP [--stdio | --http] [--host H] [--port P] [--allow-origin O]
+          [--oauth] [--public-url U] [--usuarios D]
           [--data-dir D] [--funshi-home H] [--read-only] [--register] [--version]
+FunshiMCP --agregar-usuario CORREO | --agregar-lector CORREO | --restablecer-usuario CORREO
+          | --quitar-usuario CORREO | --listar-usuarios | --cerrar-sesiones CORREO|todos
+          | --token-personal CORREO | --probar-correo CORREO
 ```
 
 - Sin argumentos atiende por stdio. Los avisos van a stderr; stdout es solo del protocolo.
@@ -162,12 +167,75 @@ Un solo endpoint `POST /mcp` que responde `application/json`; `GET` y `DELETE` d
 sesiones ni stream del servidor. Solicitudes de la era `2026-07-28` necesitan los encabezados
 `MCP-Protocol-Version`, `Mcp-Method` y, en `tools/call`, `resources/read` y `prompts/get`, `Mcp-Name`. Un
 `Origin` que no sea `localhost`/`127.0.0.1` (o uno agregado con `--allow-origin`) recibe 403. Para escuchar
-fuera de `127.0.0.1` hace falta `--token` (o `FUNSHI_MCP_TOKEN`), y el cliente manda
-`Authorization: Bearer <token>`.
+fuera de `127.0.0.1` hace falta `--oauth` (cuentas, ver abajo).
 
-Sin `--token` ni `--oauth` el servidor rechaza con 403 todo lo que llegue a traves de un proxy o tunel
-(encabezados `X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP` o un `Host` que no sea local), asi un tunel
-abierto por error no deja el servidor sin proteccion.
+Sin `--oauth` el servidor rechaza con 403 todo lo que llegue a traves de un proxy o tunel (encabezados
+`X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP` o un `Host` que no sea local), asi un tunel abierto por error
+no deja el servidor sin proteccion.
+
+## Cuentas
+
+Con `--oauth` cada persona entra con su correo y su clave. No hay una clave compartida: quien corre FunshiMCP
+(el administrador) invita a cada persona desde la terminal.
+
+```bash
+FunshiMCP --agregar-usuario ana@ejemplo.com    # muestra un codigo de invitacion (vence en 7 dias)
+FunshiMCP --agregar-lector beto@ejemplo.com    # igual, pero la cuenta solo puede leer
+FunshiMCP --listar-usuarios
+FunshiMCP --restablecer-usuario ana@ejemplo.com  # borra su clave, cierra sus sesiones y da otro codigo
+FunshiMCP --cerrar-sesiones todos              # o un correo: los clientes tienen que autorizar de nuevo
+FunshiMCP --quitar-usuario beto@ejemplo.com
+```
+
+La primera vez que esa persona conecta un cliente se abre la pagina de FunshiMCP: elige **Es mi primera vez**,
+escribe su correo, el codigo de invitacion y la clave que quiera (al menos 12 caracteres; una frase sirve).
+Despues entra con correo y clave. El codigo pasaselo por un canal privado, o deja que FunshiMCP lo mande por
+correo (ver abajo). Estos comandos se pueden usar con el servidor andando: lo toma en la proxima solicitud.
+
+Si alguien se olvida la clave, en la pagina elige **Me olvide la clave**: le llega un codigo de 8 digitos que
+vence en 15 minutos, elige una clave nueva y se cierran todas sus sesiones. La pagina responde lo mismo exista
+o no la cuenta, manda como maximo 3 correos por hora a cada direccion y nunca entra sola despues del cambio.
+Sin correo configurado, la pagina le dice que te pida a vos un `--restablecer-usuario`.
+
+Para un cliente sin OAuth, `--token-personal CORREO` imprime un token `fmcp_...` para mandar como
+`Authorization: Bearer <token>`. Deja de servir si esa persona cambia la clave o con `--cerrar-sesiones`.
+
+Las claves se guardan con Argon2id (19 MiB, 2 pasadas, los parametros que recomienda OWASP); los codigos y
+tokens, como SHA-256. Despues de 5 intentos fallidos desde una misma IP o para un mismo correo hay que esperar
+30 segundos, el doble en cada fallo siguiente, hasta 15 minutos; nunca bloquea para siempre.
+
+### Donde se guardan
+
+En `%APPDATA%\FunshiEngine\mcp` (Windows) o `~/.config/funshiengine/mcp` (resto), o en la carpeta de
+`--usuarios` / `FUNSHI_MCP_USUARIOS`:
+
+- `usuarios.dat`: cuentas, clientes registrados y tokens de refresco, todo cifrado con XChaCha20-Poly1305
+  ([Monocypher](https://monocypher.org)). Asi un reinicio no obliga a autorizar de nuevo.
+- `usuarios.llave`: la llave de ese cifrado. En Windows va protegida con DPAPI (solo tu usuario de Windows la
+  puede leer); en Linux y macOS es un archivo con permisos `0600`. Con `FUNSHI_MCP_LLAVE` (32 bytes en
+  base64url) la llave sale de la variable de entorno y no se escribe a disco.
+
+Si `usuarios.dat` no se puede descifrar (otra llave, archivo danado) FunshiMCP no arranca y no lo pisa.
+
+### Correo para invitaciones y recuperacion (opcional)
+
+Por SMTP, con una contrasena de aplicacion (no la clave real de tu correo). Con Gmail: activa la verificacion
+en dos pasos, crea una contrasena de aplicacion en tu cuenta de Google y usa:
+
+```bash
+export FUNSHI_MCP_SMTP_URL=smtps://smtp.gmail.com:465
+export FUNSHI_MCP_SMTP_USUARIO=tu.cuenta@gmail.com
+export FUNSHI_MCP_SMTP_CLAVE='la contrasena de aplicacion'
+export FUNSHI_MCP_SMTP_DE='FunshiMCP <tu.cuenta@gmail.com>'   # opcional
+FunshiMCP --probar-correo tu.cuenta@gmail.com
+```
+
+`smtp://host:587` tambien sirve: exige STARTTLS y verifica el certificado, nunca manda en claro. Las
+credenciales solo viven en esas variables: no van al repositorio ni al archivo de usuarios. SMTP necesita que
+FunshiMCP se compile con libcurl (`-DFUNSHI_MCP_CORREO=AUTO`, el valor por defecto: usa la del sistema y en
+Windows compila una con el TLS de Windows; el binario de Linux de las releases viene sin libcurl para no
+depender de ella). Sin libcurl, `FUNSHI_MCP_COMANDO_CORREO` (por ejemplo
+`msmtp -t` o `sendmail -t`) recibe el mensaje por stdin, con `FUNSHI_MCP_CORREO_DE` como remitente.
 
 ## Conectarlo desde Claude, ChatGPT y otros por internet
 
@@ -175,37 +243,42 @@ Claude (claude.ai, Desktop y la app del celular, cuando usan un *conector person
 servidor MCP desde sus propios servidores, no desde tu computadora. Por eso necesitan una URL publica con
 HTTPS y piden OAuth. FunshiMCP trae las dos partes:
 
-- `--oauth` activa un servidor OAuth 2.1 propio y minimo: metadatos (RFC 9728 y RFC 8414), registro dinamico
-  de clientes (RFC 7591), codigo de autorizacion con PKCE `S256` y tokens de refresco que rotan. Para
-  autorizar a un cliente hay que escribir la **clave de acceso** en una pagina del propio servidor. La clave
-  sale por stderr al arrancar; se genera una nueva cada vez, salvo que la fijes con `--clave` o
-  `FUNSHI_MCP_CLAVE` (minimo 12 caracteres). Cinco claves equivocadas bloquean la pagina un minuto.
+- `--oauth` activa un servidor OAuth 2.1 propio: metadatos (RFC 9728 y RFC 8414), registro dinamico de
+  clientes (RFC 7591), codigo de autorizacion con PKCE `S256`, tokens atados a este servidor (RFC 8707) y
+  tokens de refresco que rotan (si alguien reusa uno viejo, se cierra esa sesion). Para autorizar a un
+  cliente, la persona entra con su cuenta en una pagina del propio servidor.
 - `scripts/exponer.sh` (Linux y macOS) y `scripts/exponer.ps1` (Windows) abren un tunel gratuito y arrancan
-  el servidor con `--oauth` apuntando a esa URL. Por defecto usan un
-  [quick tunnel de Cloudflare](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
-  (`cloudflared`, gratis y sin cuenta). Con `--ngrok` / `-Ngrok` usan [ngrok](https://ngrok.com) (gratis con
-  cuenta y authtoken). Los scripts no instalan nada: si falta la herramienta dicen como instalarla.
+  el servidor con `--oauth` apuntando a esa URL. Si todavia no hay cuentas, piden tu correo y crean la
+  primera. Los scripts no instalan nada: si falta la herramienta dicen como instalarla.
+  - `--tailscale` / `-Tailscale` (por defecto si Tailscale esta instalado):
+    [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), gratis con cuenta. Hay que tener MagicDNS y
+    HTTPS activados en el tailnet y permitir Funnel; la primera vez Tailscale muestra el enlace para hacerlo.
+  - `--cloudflare` / `-Cloudflare`: un
+    [quick tunnel de Cloudflare](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+    (`cloudflared`, gratis y sin cuenta).
+  - `--ngrok` / `-Ngrok`: [ngrok](https://ngrok.com) (gratis con cuenta y authtoken).
 
 ```bash
-scripts/exponer.sh                  # Cloudflare
-scripts/exponer.sh -- --read-only   # lo que va despues de -- llega a FunshiMCP
-scripts/exponer.sh --ngrok
+scripts/exponer.sh                  # Tailscale si esta, si no Cloudflare
+scripts/exponer.sh --tailscale -- --read-only   # lo que va despues de -- llega a FunshiMCP
+scripts/exponer.sh --cloudflare
 ```
 
 ```powershell
 .\scripts\exponer.ps1
-.\scripts\exponer.ps1 -Ngrok --read-only
+.\scripts\exponer.ps1 -Tailscale --read-only
 ```
 
-El script imprime la URL del servidor (`https://<algo>.trycloudflare.com/mcp`) y la clave de acceso. Con
-otro tunel o un proxy propio: arranca el tunel hacia `http://127.0.0.1:8765` y despues
+El script imprime la URL del servidor (`https://<tu-pc>.<tailnet>.ts.net/mcp` con Tailscale). Con otro tunel
+o un proxy propio: arranca el tunel hacia `http://127.0.0.1:8765` y despues
 `FunshiMCP --http --oauth --public-url https://<tu-url>`.
 
 ### claude.ai, Claude Desktop y la app del celular
 
 1. En claude.ai: **Settings → Connectors → Add custom connector** (en una organizacion, lo agrega un admin).
 2. Pega la URL terminada en `/mcp`. Deja vacios *OAuth Client ID* y *Secret*: Claude se registra solo.
-3. Se abre la pagina de FunshiMCP: escribe la clave de acceso y toca **Permitir**.
+3. Se abre la pagina de FunshiMCP: entra con tu correo y tu clave (la primera vez, con el codigo de
+   invitacion).
 
 El conector queda en la cuenta, asi que tambien aparece en Claude Desktop y en el celular. Claude corta
 cada resultado de herramienta en unos 150.000 caracteres y cada llamada en 4 minutos.
@@ -217,7 +290,7 @@ Hace falta el modo desarrollador de ChatGPT en la web (segun el plan de la cuent
 1. Abri [chatgpt.com/plugins](https://chatgpt.com/plugins), toca **+** y elegi **Add custom MCP server**.
 2. Pone un nombre, pega en *Server URL* la URL terminada en `/mcp` y elegi **OAuth** como autenticacion.
 3. Acepta el aviso de riesgo y toca **Create as a plugin**. Despues instala el plugin.
-4. Cuando se abra la pagina de FunshiMCP, escribe la clave y toca **Permitir**.
+4. Cuando se abra la pagina de FunshiMCP, entra con tu correo y tu clave.
 
 ChatGPT pide confirmacion antes de cada herramienta que escribe; las que solo leen estan marcadas con
 `readOnlyHint`.
@@ -227,36 +300,47 @@ ChatGPT pide confirmacion antes de cada herramienta que escribe; las que solo le
 En la misma maquina conviene stdio (ver arriba). Para uno remoto:
 
 ```bash
-claude mcp add --transport http funshi-engine https://<algo>.trycloudflare.com/mcp
+claude mcp add --transport http funshi-engine https://<tu-url>/mcp
 ```
 
-Claude Code abre el navegador para escribir la clave. Cualquier cliente con OAuth para MCP funciona igual; uno
-sin OAuth puede usar `--token` y mandar `Authorization: Bearer <token>`.
+Claude Code abre el navegador para entrar. Cualquier cliente con OAuth para MCP funciona igual; uno sin OAuth
+puede usar un `--token-personal`.
+
+### Que esta cifrado y que no
+
+- **Entre el cliente y tu computadora.** Con Tailscale Funnel el HTTPS se descifra en tu computadora: los
+  servidores de Tailscale solo pasan bytes cifrados y no ven el contenido. Con Cloudflare o ngrok el HTTPS se
+  descifra en sus servidores, que si pueden verlo; por eso Tailscale es el recomendado.
+- **No es cifrado de extremo a extremo entre vos y el modelo.** Claude y ChatGPT tienen que leer las
+  llamadas a herramientas y sus resultados para usarlos, asi que esos datos se descifran en los servidores de
+  Anthropic u OpenAI (sus politicas de datos aplican como a cualquier conversacion). Ningun servidor MCP puede
+  evitarlo.
+- **En tu disco.** Las cuentas, clientes y tokens de refresco van cifrados (ver arriba). Los proyectos del
+  motor son tus archivos de siempre y no se cifran.
+- **Por cuenta.** Cada persona tiene su clave y sus tokens; cerrar las sesiones de una no afecta a las demas.
 
 ### Que queda expuesto y que riesgos tiene
 
 - **Todas las herramientas**: listar, crear y editar proyectos, escribir y borrar archivos en `src<Nombre>`,
-  leer diagnosticos y generar assets, en las carpetas de datos de tu usuario. Quien tenga la URL **y** la
-  clave puede hacer todo eso. Con `--read-only` solo quedan las herramientas que leen.
-- **La URL es publica.** Cualquiera que la conozca llega a la pagina de autorizacion. Sin la clave no entra,
-  pero no compartas ninguna de las dos. Usa una clave larga si la fijas.
+  leer diagnosticos y generar assets, en las carpetas de datos de tu usuario. Cada cuenta que invites puede
+  hacer todo eso; las de `--agregar-lector` (o todas, con `--read-only`) solo usan las herramientas que leen.
+- **La URL es publica.** Cualquiera que la conozca llega a la pagina para entrar. Sin una cuenta no pasa.
 - **Lo que autorizas sigue entrando** mientras el servidor este prendido: el token de acceso dura una hora y
-  el de refresco 30 dias. Se guardan solo en memoria: al cerrar FunshiMCP todos los clientes pierden acceso y
-  hay que autorizarlos de nuevo.
+  el de refresco 30 dias, y ahora sobreviven a un reinicio. Para cortar, `--cerrar-sesiones`.
 - **El tunel corre mientras el script este abierto.** Cerralo con Ctrl+C cuando termines.
 - El quick tunnel de Cloudflare cambia de URL en cada arranque (hay que editar el conector), no garantiza
-  disponibilidad y es para pruebas. Para una URL fija, un tunel con nombre de Cloudflare (cuenta y dominio
-  propios) o el dominio gratuito de ngrok.
-- El trafico pasa por Cloudflare o ngrok, que terminan el HTTPS: ven el contenido de las solicitudes.
+  disponibilidad y es para pruebas. La URL de Tailscale Funnel es fija para cada computadora.
 - ngrok gratis muestra una pagina de aviso la primera vez que se abre la URL en el navegador; hay que tocar
-  *Visit Site* para llegar a la pagina de autorizacion.
+  *Visit Site* para llegar a la pagina para entrar.
 
 ## Pruebas
 
 - `funshi-mcp-tests`: protocolo en las dos eras, errores JSON-RPC, validador de esquemas, rutas que intentan
   salir del proyecto, cada herramienta (verificando que `structuredContent` cumpla su `outputSchema`),
-  recursos, prompts, reglas del endpoint HTTP, el flujo OAuth completo (metadatos, registro, clave,
-  bloqueo, PKCE, refresco y vencimiento), el rechazo de tuneles sin autenticacion y una vuelta real por
+  recursos, prompts, reglas del endpoint HTTP, el flujo OAuth completo (metadatos, registro, PKCE,
+  refresco, vencimiento y recurso), las cuentas (primera vez con invitacion, entrar, olvide la clave,
+  espera tras fallos, reuso de refresco, cuentas de solo lectura, tokens personales), Argon2id contra los
+  vectores de RFC 9106, el archivo cifrado, el rechazo de tuneles sin autenticacion y una vuelta real por
   socket.
 - `funshi-mcp-e2e`: lanza el binario por stdio como un cliente, crea un proyecto y un sonido, y prueba
   `--version` y `--register`.

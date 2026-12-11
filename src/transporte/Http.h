@@ -1,9 +1,10 @@
 // Transporte Streamable HTTP (opcional, con --http).
 //
 // Un unico endpoint POST /mcp que responde application/json. Pensado para uso
-// local: escucha en 127.0.0.1, valida el encabezado Origin (proteccion contra
-// DNS rebinding) y puede exigir un token Bearer. No usa sesiones: el estado de
-// la era con initialize sale del encabezado MCP-Protocol-Version.
+// local: escucha en 127.0.0.1 y valida el encabezado Origin (proteccion contra
+// DNS rebinding). Con --oauth exige un token Bearer de una cuenta (OAuth o
+// personal). No usa sesiones: el estado de la era con initialize sale del
+// encabezado MCP-Protocol-Version.
 #ifndef FUNSHI_MCP_TRANSPORTE_HTTP_H
 #define FUNSHI_MCP_TRANSPORTE_HTTP_H
 
@@ -21,12 +22,13 @@ namespace funshi::mcp::transporte {
 struct OpcionesHttp {
     std::string host = "127.0.0.1";
     int puerto = 8765;            // 0: puerto libre elegido por el sistema
-    std::string token;            // token fijo (Authorization: Bearer); vacio: no se usa
     std::vector<std::string> origenesPermitidos;  // ademas de localhost
-    // OAuth integrado (lo que usan claude.ai y ChatGPT): la persona que
-    // conecta el cliente escribe esta clave en la pagina de autorizacion.
+    // Cuentas y OAuth integrado (lo que usan claude.ai y ChatGPT): cada
+    // persona entra con su correo y su clave. Hace falta un Autorizacion.
     bool oauth = false;
-    std::string clave;
+    // Servidor para las cuentas de solo lectura. nullptr: esas cuentas no
+    // pueden usar /mcp.
+    Servidor* servidorLectura = nullptr;
     // URL publica (por ejemplo la del tunel). Vacia: se deduce de Host y
     // X-Forwarded-Proto de cada solicitud.
     std::string urlPublica;
@@ -48,7 +50,7 @@ struct RespuestaHttp {
 };
 
 // Logica HTTP sin sockets (se prueba directo). `oauth` es obligatorio si
-// opciones.oauth es true.
+// opciones.oauth es true; `servidor` atiende a las cuentas con escritura.
 RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, const SolicitudHttp& solicitud,
                            Autorizacion* oauth = nullptr);
 
@@ -65,7 +67,7 @@ std::string serializarRespuesta(const RespuestaHttp& r);
 
 class ServidorHttp {
 public:
-    ServidorHttp(Servidor& servidor, OpcionesHttp opciones);
+    ServidorHttp(Servidor& servidor, OpcionesHttp opciones, Autorizacion* oauth = nullptr);
     ServidorHttp(const ServidorHttp&) = delete;
     ServidorHttp& operator=(const ServidorHttp&) = delete;
     ~ServidorHttp();
@@ -80,7 +82,7 @@ private:
 
     Servidor& servidor_;
     OpcionesHttp opciones_;
-    std::unique_ptr<Autorizacion> oauth_;
+    Autorizacion* oauth_;
     sockets::Socket escucha_ = sockets::kInvalido;
     int puertoReal_ = 0;
     std::atomic<bool> activo_{false};

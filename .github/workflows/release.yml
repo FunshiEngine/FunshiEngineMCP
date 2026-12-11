@@ -20,9 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Sin libcurl: el binario no depende de ninguna biblioteca extra del
+      # sistema. En Linux el correo sale por FUNSHI_MCP_COMANDO_CORREO.
       - name: Configurar y compilar
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUNSHI_MCP_CORREO=OFF
           cmake --build build -j$(nproc)
           ctest --test-dir build --output-on-failure
 

@@ -77,3 +77,77 @@ else()
         GIT_TAG ${FUNSHI_MCP_ASSETS_COMMIT})
     FetchContent_MakeAvailable(funshi_assets)
 endif()
+
+# --- Monocypher ----------------------------------------------------------------
+# Argon2id para guardar las claves de los usuarios y XChaCha20-Poly1305 para
+# cifrar en disco el archivo de usuarios. Dos archivos C sin dependencias,
+# licencia BSD-2-Clause o CC0-1.0 a eleccion. Fijado por commit (tag 4.0.3).
+set(FUNSHI_MCP_MONOCYPHER_COMMIT "ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f" CACHE STRING
+    "Commit de Monocypher (tag 4.0.3)")
+FetchContent_Declare(monocypher
+    GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
+    GIT_TAG ${FUNSHI_MCP_MONOCYPHER_COMMIT})
+# La raiz del repo no tiene CMakeLists.txt: MakeAvailable solo descarga.
+FetchContent_MakeAvailable(monocypher)
+add_library(funshi_mcp_monocypher STATIC ${monocypher_SOURCE_DIR}/src/monocypher.c)
+target_include_directories(funshi_mcp_monocypher PUBLIC ${monocypher_SOURCE_DIR}/src)
+set_target_properties(funshi_mcp_monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# --- libcurl (opcional) ----------------------------------------------------------
+# Solo para mandar correos por SMTP (invitaciones y recuperacion de clave). Sin
+# libcurl el servidor funciona igual y puede mandar correos con un comando
+# externo (FUNSHI_MCP_COMANDO_CORREO).
+#   AUTO: usa la libcurl del sistema si esta; en Windows, si no esta, compila
+#         una estatica con Schannel (el TLS del sistema, sin OpenSSL).
+#   ON:   igual que AUTO pero falla si no se puede.
+#   OFF:  sin libcurl.
+set(FUNSHI_MCP_CORREO "AUTO" CACHE STRING "Correo por SMTP con libcurl: AUTO, ON u OFF")
+set_property(CACHE FUNSHI_MCP_CORREO PROPERTY STRINGS AUTO ON OFF)
+set(FUNSHI_MCP_CURL_TAG "curl-8_24_0" CACHE STRING "Tag de curl cuando se compila desde el codigo")
+
+set(FUNSHI_MCP_CON_CURL OFF)
+if(NOT FUNSHI_MCP_CORREO STREQUAL "OFF")
+    find_package(CURL QUIET)
+    if(CURL_FOUND)
+        set(FUNSHI_MCP_CON_CURL ON)
+        set(FUNSHI_MCP_CURL_TARGET CURL::libcurl)
+        message(STATUS "FunshiMCP: correo SMTP con la libcurl del sistema (${CURL_VERSION_STRING})")
+    elseif(WIN32)
+        set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+        set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+        set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+        set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
+        set(BUILD_MISC_DOCS OFF CACHE BOOL "" FORCE)
+        set(ENABLE_CURL_MANUAL OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
+        set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
+        set(CURL_ZLIB OFF CACHE STRING "" FORCE)
+        set(CURL_BROTLI OFF CACHE STRING "" FORCE)
+        set(CURL_ZSTD OFF CACHE STRING "" FORCE)
+        set(USE_NGHTTP2 OFF CACHE BOOL "" FORCE)
+        set(USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
+        set(CURL_DISABLE_LDAP ON CACHE BOOL "" FORCE)
+        foreach(_p DICT FILE FTP GOPHER IMAP MQTT POP3 RTSP SMB TELNET TFTP WEBSOCKETS)
+            set(CURL_DISABLE_${_p} ON CACHE BOOL "" FORCE)
+        endforeach()
+        set(CURL_STATIC_CRT ON CACHE BOOL "" FORCE)
+        FetchContent_Declare(funshi_curl
+            GIT_REPOSITORY https://github.com/curl/curl.git
+            GIT_TAG ${FUNSHI_MCP_CURL_TAG}
+            GIT_SHALLOW TRUE)
+        FetchContent_MakeAvailable(funshi_curl)
+        set(FUNSHI_MCP_CON_CURL ON)
+        set(FUNSHI_MCP_CURL_TARGET CURL::libcurl_static)
+        if(NOT TARGET CURL::libcurl_static)
+            set(FUNSHI_MCP_CURL_TARGET libcurl_static)
+        endif()
+        message(STATUS "FunshiMCP: correo SMTP con libcurl estatica (Schannel)")
+    elseif(FUNSHI_MCP_CORREO STREQUAL "ON")
+        message(FATAL_ERROR "FUNSHI_MCP_CORREO=ON pero no se encontro libcurl (instala libcurl4-openssl-dev)")
+    else()
+        message(STATUS "FunshiMCP: sin libcurl; el correo solo puede salir por FUNSHI_MCP_COMANDO_CORREO")
+    endif()
+endif()
