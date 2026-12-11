@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,9 +21,18 @@ namespace funshi::mcp::transporte {
 struct OpcionesHttp {
     std::string host = "127.0.0.1";
     int puerto = 8765;            // 0: puerto libre elegido por el sistema
-    std::string token;            // vacio: sin autenticacion
+    std::string token;            // token fijo (Authorization: Bearer); vacio: no se usa
     std::vector<std::string> origenesPermitidos;  // ademas de localhost
+    // OAuth integrado (lo que usan claude.ai y ChatGPT): la persona que
+    // conecta el cliente escribe esta clave en la pagina de autorizacion.
+    bool oauth = false;
+    std::string clave;
+    // URL publica (por ejemplo la del tunel). Vacia: se deduce de Host y
+    // X-Forwarded-Proto de cada solicitud.
+    std::string urlPublica;
 };
+
+class Autorizacion;
 
 struct SolicitudHttp {
     std::string metodo;
@@ -37,8 +47,16 @@ struct RespuestaHttp {
     std::string cuerpo;
 };
 
-// Logica HTTP sin sockets (se prueba directo).
-RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, const SolicitudHttp& solicitud);
+// Logica HTTP sin sockets (se prueba directo). `oauth` es obligatorio si
+// opciones.oauth es true.
+RespuestaHttp procesarHttp(Servidor& servidor, const OpcionesHttp& opciones, const SolicitudHttp& solicitud,
+                           Autorizacion* oauth = nullptr);
+
+// URL publica del servidor para esta solicitud, sin barra final.
+std::string urlBase(const OpcionesHttp& opciones, const SolicitudHttp& solicitud);
+// true si la solicitud llego por un proxy o tunel (o con un Host que no es
+// esta maquina). Sin autenticacion esas solicitudes se rechazan.
+bool vieneDeAfuera(const SolicitudHttp& solicitud);
 
 // Decodifica un valor de Mcp-Name: texto plano o "=?base64?...?=".
 std::string decodificarEncabezadoMcp(const std::string& valor);
@@ -48,6 +66,8 @@ std::string serializarRespuesta(const RespuestaHttp& r);
 class ServidorHttp {
 public:
     ServidorHttp(Servidor& servidor, OpcionesHttp opciones);
+    ServidorHttp(const ServidorHttp&) = delete;
+    ServidorHttp& operator=(const ServidorHttp&) = delete;
     ~ServidorHttp();
     bool iniciar(std::string& error);
     int puerto() const { return puertoReal_; }
@@ -60,6 +80,7 @@ private:
 
     Servidor& servidor_;
     OpcionesHttp opciones_;
+    std::unique_ptr<Autorizacion> oauth_;
     sockets::Socket escucha_ = sockets::kInvalido;
     int puertoReal_ = 0;
     std::atomic<bool> activo_{false};

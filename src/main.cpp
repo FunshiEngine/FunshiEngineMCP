@@ -13,6 +13,7 @@
 #include "protocolo/Servidor.h"
 #include "transporte/Http.h"
 #include "transporte/Stdio.h"
+#include "util/Cripto.h"
 #include "util/Entorno.h"
 #include "util/Sockets.h"
 
@@ -29,7 +30,10 @@ void ayuda() {
                  "  --host H                Direccion de escucha (por defecto 127.0.0.1)\n"
                  "  --port P                Puerto (por defecto 8765; 0 elige uno libre)\n"
                  "  --token T               Exige 'Authorization: Bearer T' (o FUNSHI_MCP_TOKEN)\n"
-                 "  --allow-origin O        Origin extra permitido, ademas de localhost (repetible)\n\n"
+                 "  --allow-origin O        Origin extra permitido, ademas de localhost (repetible)\n"
+                 "  --oauth                 OAuth integrado para claude.ai, ChatGPT y otros clientes remotos\n"
+                 "  --clave C               Clave que se pide al autorizar (o FUNSHI_MCP_CLAVE; si falta se genera)\n"
+                 "  --public-url U          URL publica (por ejemplo la del tunel), sin /mcp\n\n"
                  "Datos:\n"
                  "  --data-dir D            Carpeta FunshiEngine-DATA (igual que FUNSHI_DATA_DIR)\n"
                  "  --funshi-home H         Carpeta del ecosistema (igual que FUNSHI_HOME)\n"
@@ -66,6 +70,7 @@ int main(int argc, char** argv) {
     bool registro = false;
     transporte::OpcionesHttp opcionesHttp;
     opcionesHttp.token = entorno::leer("FUNSHI_MCP_TOKEN");
+    opcionesHttp.clave = entorno::leer("FUNSHI_MCP_CLAVE");
 
     std::vector<std::string> args(argv + 1, argv + argc);
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -93,6 +98,16 @@ int main(int argc, char** argv) {
             opcionesHttp.puerto = std::stoi(p);
         } else if (a == "--token") {
             opcionesHttp.token = valor("--token");
+        } else if (a == "--oauth") {
+            opcionesHttp.oauth = true;
+        } else if (a == "--clave") {
+            opcionesHttp.clave = valor("--clave");
+        } else if (a == "--public-url") {
+            opcionesHttp.urlPublica = valor("--public-url");
+            if (opcionesHttp.urlPublica.rfind("https://", 0) != 0 && opcionesHttp.urlPublica.rfind("http://", 0) != 0) {
+                std::cerr << "--public-url debe empezar con https://\n";
+                return 2;
+            }
         } else if (a == "--allow-origin") {
             opcionesHttp.origenesPermitidos.push_back(valor("--allow-origin"));
         } else if (a == "--data-dir") {
@@ -124,10 +139,20 @@ int main(int argc, char** argv) {
         return transporte::atenderStdio(servidor, std::cin, std::cout);
     }
 
-    if (!sockets::esLoopback(opcionesHttp.host) && opcionesHttp.token.empty()) {
+    if (!sockets::esLoopback(opcionesHttp.host) && opcionesHttp.token.empty() && !opcionesHttp.oauth) {
         std::cerr << "Para escuchar en " << opcionesHttp.host
-                  << " hace falta --token (o FUNSHI_MCP_TOKEN): sin token cualquiera en la red podria usarlo.\n";
+                  << " hace falta --oauth o --token: sin autenticacion cualquiera en la red podria usarlo.\n";
         return 2;
+    }
+    bool claveGenerada = false;
+    if (opcionesHttp.oauth) {
+        if (opcionesHttp.clave.empty()) {
+            opcionesHttp.clave = cripto::claveLegible();
+            claveGenerada = true;
+        } else if (opcionesHttp.clave.size() < 12) {
+            std::cerr << "La clave tiene que tener al menos 12 caracteres.\n";
+            return 2;
+        }
     }
     transporte::ServidorHttp servidorHttp(servidor, opcionesHttp);
     std::string error;
@@ -136,7 +161,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cerr << "FunshiMCP escuchando en http://" << opcionesHttp.host << ":" << servidorHttp.puerto() << "/mcp"
-              << (opcionesHttp.token.empty() ? "" : " (con token)") << std::endl;
+              << (opcionesHttp.token.empty() ? "" : " (con token)") << (opcionesHttp.oauth ? " (con OAuth)" : "") << "\n";
+    if (!opcionesHttp.urlPublica.empty()) std::cerr << "URL para los clientes: " << opcionesHttp.urlPublica << "/mcp\n";
+    if (claveGenerada) {
+        std::cerr << "Clave de acceso para autorizar clientes: " << opcionesHttp.clave
+                  << "\n(Se genera una nueva cada vez que arranca. Para fijarla usa --clave o FUNSHI_MCP_CLAVE.)\n";
+    }
+    std::cerr.flush();
     servidorHttp.atender();
     return 0;
 }
