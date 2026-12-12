@@ -85,8 +85,7 @@ endif()
 # --- FunshiEngineSceneSerialization ---------------------------------------------
 # Lee y escribe las escenas guardadas (Memory/Binarios/Scene) en el mismo formato
 # que el motor. Usa el nlohmann/json de FunshiEngineAssets.
-set(FUNSHI_MCP_ESCENA_COMMIT "198e413ff22dbe0d6a63037e15bb0aedb1c55a7c" CACHE STRING
-    "Commit de FunshiEngineSceneSerialization (version 0.0.01)")
+set(FUNSHI_MCP_ESCENA_TAG "v0.0.01" CACHE STRING "Tag de FunshiEngineSceneSerialization")
 set(FUNSHI_ESCENA_SOURCE_DIR "" CACHE PATH
     "Raiz de un checkout local de FunshiEngineSceneSerialization (vacio: descargar)")
 if(FUNSHI_ASSETS_SOURCE_DIR)
@@ -102,7 +101,8 @@ if(FUNSHI_ESCENA_SOURCE_DIR)
 else()
     FetchContent_Declare(funshi_escena
         GIT_REPOSITORY https://github.com/FunshiEngine/FunshiEngineSceneSerialization.git
-        GIT_TAG ${FUNSHI_MCP_ESCENA_COMMIT})
+        GIT_TAG ${FUNSHI_MCP_ESCENA_TAG}
+        GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(funshi_escena)
 endif()
 

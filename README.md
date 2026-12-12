@@ -114,7 +114,7 @@ los diagnosticos).
 ## Compilar
 
 Requisitos: CMake 3.16 o mas nuevo, un compilador C++17 (GCC, Clang o MSVC) y `git` (CMake descarga el motor
-en el tag `v0.6.3`, FunshiEngineAssets, FunshiEngineSceneSerialization y Monocypher en commits fijos). Para mandar correos por SMTP usa
+en el tag `v0.6.3`, FunshiEngineSceneSerialization en el tag `v0.0.01`, y FunshiEngineAssets y Monocypher en commits fijos). Para mandar correos por SMTP usa
 libcurl si esta (en Debian/Ubuntu, `libcurl4-openssl-dev`); en Windows la compila sola. Sin libcurl compila
 igual (`-DFUNSHI_MCP_CORREO=OFF`).
 
