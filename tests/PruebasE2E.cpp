@@ -85,6 +85,13 @@ int main(int argc, char** argv) {
         {{"jsonrpc", "2.0"}, {"id", 5}, {"method", "server/discover"}, {"params", {{"_meta", meta()}}}},
         {{"jsonrpc", "2.0"}, {"id", 6}, {"method", "resources/read"},
          {"params", {{"uri", "funshi://proyecto/Juego%20E2E"}, {"_meta", meta()}}}},
+        {{"jsonrpc", "2.0"}, {"id", 7}, {"method", "tools/call"},
+         {"params", {{"name", "scene_create"}, {"arguments", {{"proyecto", "Juego E2E"}}}}}},
+        {{"jsonrpc", "2.0"}, {"id", 8}, {"method", "tools/call"},
+         {"params", {{"name", "scene_object_create"},
+                     {"arguments", {{"proyecto", "Juego E2E"},
+                                    {"objetos", {{{"nombre", "Moneda"},
+                                                  {"componentes", {{{"type", "AudioSource"}, {"clip", "sonidos/moneda.wav"}}}}}}}}}}}},
     };
     {
         std::ofstream f(tmp / "entrada.jsonl", std::ios::binary);
@@ -112,8 +119,8 @@ int main(int argc, char** argv) {
         verificar(todasJson, "stdout solo tiene JSON-RPC");
         verificar(sinRetorno, "las lineas terminan en \\n, sin \\r");
     }
-    verificar(salida.size() == 7, "una respuesta por solicitud y ninguna por la notificacion");
-    if (salida.size() == 7) {
+    verificar(salida.size() == 9, "una respuesta por solicitud y ninguna por la notificacion");
+    if (salida.size() == 9) {
         verificar(salida[0]["result"]["protocolVersion"] == "2025-11-25", "initialize negocia 2025-11-25");
         verificar(salida[1]["result"]["tools"].size() >= 18, "tools/list trae las herramientas");
         verificar(salida[2]["result"]["isError"] == false, "project_create funciona");
@@ -122,10 +129,14 @@ int main(int argc, char** argv) {
         verificar(salida[4]["result"]["resultType"] == "complete", "server/discover responde en la era moderna");
         const json proyecto = json::parse(salida[5]["result"]["contents"][0]["text"].get<std::string>());
         verificar(proyecto["nombre"] == "Juego E2E", "resources/read devuelve el proyecto");
-        verificar(salida[6]["error"]["code"] == -32700, "una linea rota se responde con -32700");
+        verificar(salida[6]["result"]["isError"] == false, "scene_create crea la escena");
+        verificar(salida[7]["result"]["structuredContent"]["ids"].size() == 1, "scene_object_create crea el objeto");
+        verificar(salida[8]["error"]["code"] == -32700, "una linea rota se responde con -32700");
     }
     verificar(fs::is_regular_file(datos / "Proyects" / "Juego E2E" / "srcJuego E2E" / "sonidos" / "moneda.wav"),
               "el WAV quedo en la carpeta del proyecto");
+    verificar(fs::is_regular_file(datos / "Proyects" / "Juego E2E" / "Memory" / "Binarios" / "SceneBBDDObjetos.txt"),
+              "la escena quedo en Memory/Binarios");
 
     // --register escribe el registro del ecosistema.
     ejecutar(comillas(binario) + opciones + " --register > " + comillas(tmp / "registro.txt"));

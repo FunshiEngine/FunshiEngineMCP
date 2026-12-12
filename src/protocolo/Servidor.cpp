@@ -64,11 +64,13 @@ std::string Servidor::instrucciones() const {
     std::string texto =
         "Servidor MCP del ecosistema FunshiEngine. Trabaja sobre los proyectos del motor sin abrir el "
         "editor: listar y crear proyectos, leer y editar los archivos de src<Nombre>, leer los diagnosticos "
-        "que deja el motor y generar assets (sprites, texturas, sonidos, musica y modelos .obj). "
+        "que deja el motor, generar assets (sprites, texturas, sonidos, musica y modelos .obj) y armar la "
+        "escena guardada con las herramientas scene_*. "
         "Empeza por project_list o por el recurso funshi://proyectos. Las rutas de archivo son relativas a "
         "src<Nombre> y nunca salen de esa carpeta. file_delete mueve a la papelera del proyecto (se "
-        "restaura con FunshiCLI trash.restore). Las escenas y la ejecucion del juego necesitan el motor "
-        "completo: para eso esta FunshiCLI.";
+        "restaura con FunshiCLI trash.restore), igual que scene_object_delete. Las herramientas de escena "
+        "no escriben si el editor tiene cambios sin guardar. Ejecutar o renderizar el juego necesita el "
+        "motor completo: para eso esta FunshiCLI.";
     if (opciones_.soloLectura) texto += " Este servidor corre en modo solo lectura: no ofrece herramientas que escriban.";
     return texto;
 }

@@ -52,8 +52,10 @@ json obtener(const std::string& nombre, const json& args) {
                      "un par de efectos de sonido y una musica corta) dentro de carpetas como sprites/, "
                      "sonidos/ y musica/.\n"
                      "3. Escribi los scripts iniciales con file_write.\n"
-                     "4. Al final resumime que archivos creaste y que falta hacer en el editor o con FunshiCLI "
-                     "(por ejemplo armar la escena).")})}};
+                     "4. Arma la escena con scene_create y scene_object_create (camara, luz y los objetos con "
+                     "sus modelos, sprites, sonidos y scripts).\n"
+                     "5. Al final resumime que archivos y objetos creaste y que falta hacer en el editor o con "
+                     "FunshiCLI.")})}};
     }
     if (nombre == "revisar_errores") {
         const std::string proyecto = argumento(args, "proyecto", true);

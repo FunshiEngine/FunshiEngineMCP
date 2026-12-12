@@ -73,6 +73,13 @@ std::string tipoAsset(const fs::path& ruta);
 // Devuelve el id de la entrada o -1 con el motivo en error.
 int moverAPapelera(const Proyecto& p, const std::string& rutaRelativa, const fs::path& rutaAbsoluta,
                    std::string& error);
+// <Memory>/papelera, la misma carpeta que usa FunshiCLI.
+fs::path carpetaPapelera(const Proyecto& p);
+// Anota un objeto de la escena borrado, guardado como .prefab en `prefab`, con
+// la misma entrada que FunshiCLI (kind "objeto"), asi trash.restore lo
+// devuelve a la escena. Devuelve el id de la entrada o -1 con el motivo.
+int anotarObjetoEnPapelera(const Proyecto& p, const std::string& nombre, int idObjeto, int padreId,
+                           const fs::path& prefab, std::string& error);
 
 }  // namespace funshi::mcp::comun
 

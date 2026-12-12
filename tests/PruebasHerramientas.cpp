@@ -182,7 +182,7 @@ PRUEBA(recursos_listar_leer_y_no_encontrado) {
     VERIFICAR(p.contains("ttlMs"));
 
     json t = pruebas::moderna(s, "resources/templates/list")["result"]["resourceTemplates"];
-    VERIFICAR(t.size() == 4);
+    VERIFICAR(t.size() == 5);
 
     estructurado(s, "file_write", {{"proyecto", "Con Espacio"}, {"ruta", "a b/hola.txt"}, {"contenido", "hola"}});
     json a = pruebas::moderna(s, "resources/read", {{"uri", "funshi://proyecto/Con%20Espacio/archivo/a%20b/hola.txt"}})["result"];
