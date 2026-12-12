@@ -249,3 +249,63 @@ PRUEBA(escena_solo_lectura_y_recurso) {
     json r = pruebas::moderna(s, "resources/read", {{"uri", "funshi://proyecto/Escena6/escena"}})["result"];
     VERIFICAR_IGUAL(json::parse(r["contents"][0]["text"].get<std::string>())["total"].get<int>(), 1);
 }
+
+PRUEBA(escena_varias_por_proyecto) {
+    Servidor s;
+    preparar(s, "Escenas1");
+
+    // Sin indice: una sola escena, la principal, que ya tiene la raiz.
+    json l = estructurado(s, "scene_list", {{"proyecto", "Escenas1"}});
+    VERIFICAR_IGUAL(l["escenas"].size(), static_cast<std::size_t>(1));
+    VERIFICAR_IGUAL(l["inicial"].get<std::string>(), std::string("principal"));
+    VERIFICAR(l["escenas"][0]["existe"].get<bool>());
+
+    // Indice con una segunda escena, inicial, todavia sin guardar (como la deja el editor).
+    {
+        std::ofstream f(memoria(s, "Escenas1") / "Escenas.json");
+        f << json{{"version", 1},
+                  {"inicial", "3f9a1c"},
+                  {"escenas",
+                   {{{"id", "principal"}, {"nombre", "Principal"}, {"prefijo", "Binarios/Scene"}},
+                    {{"id", "3f9a1c"}, {"nombre", "Nivel 1"}, {"prefijo", "Binarios/Escenas/3f9a1c/Scene"}}}}}
+                 .dump();
+    }
+    l = estructurado(s, "scene_list", {{"proyecto", "Escenas1"}});
+    VERIFICAR_IGUAL(l["escenas"].size(), static_cast<std::size_t>(2));
+    VERIFICAR_IGUAL(l["inicial"].get<std::string>(), std::string("3f9a1c"));
+    VERIFICAR(l["escenas"][1]["inicial"].get<bool>());
+    VERIFICAR(!l["escenas"][1]["existe"].get<bool>());
+
+    // Sin 'escena' se usa la inicial, que todavia no existe.
+    json r = estructurado(s, "scene_read", {{"proyecto", "Escenas1"}});
+    VERIFICAR(!r["existe"].get<bool>());
+    VERIFICAR_IGUAL(r["escena"]["id"].get<std::string>(), std::string("3f9a1c"));
+    VERIFICAR(contiene(textoError(s, "scene_object_get", {{"proyecto", "Escenas1"}, {"id", 0}}), "Nivel 1"));
+
+    // Por nombre (sin distinguir mayusculas) y por id.
+    estructurado(s, "scene_create", {{"proyecto", "Escenas1"}, {"escena", "nivel 1"}});
+    estructurado(s, "scene_object_create", {{"proyecto", "Escenas1"}, {"escena", "3f9a1c"},
+                                            {"objetos", {{{"nombre", "Enemigo"}}}}});
+    VERIFICAR_IGUAL(estructurado(s, "scene_read", {{"proyecto", "Escenas1"}})["total"].get<int>(), 2);
+    VERIFICAR(fs::exists(memoria(s, "Escenas1") / "Binarios" / "Escenas" / "3f9a1c" / "Scene"));
+
+    // La principal no cambio.
+    r = estructurado(s, "scene_read", {{"proyecto", "Escenas1"}, {"escena", "Principal"}});
+    VERIFICAR_IGUAL(r["total"].get<int>(), 1);
+    VERIFICAR_IGUAL(r["escena"]["id"].get<std::string>(), std::string("principal"));
+
+    // Las propiedades de la escena van en la raiz de la escena elegida.
+    json p = estructurado(s, "scene_component_set",
+                          {{"proyecto", "Escenas1"},
+                           {"cambios", {{{"id", 0}, {"componente", {{"type", "PropiedadesEscena"}, {"fogEnabled", true}, {"fogEnd", 30.0}}}}}}});
+    VERIFICAR(p["resultados"][0]["componente"]["fogEnabled"].get<bool>());
+    VERIFICAR(contiene(textoError(s, "scene_component_set",
+                                  {{"proyecto", "Escenas1"},
+                                   {"cambios", {{{"id", 1}, {"componente", {{"type", "PropiedadesEscena"}}}}}}}),
+                       "raiz"));
+    VERIFICAR(estructurado(s, "scene_object_get", {{"proyecto", "Escenas1"}, {"id", 0}})["objeto"].dump().find("PropiedadesEscena") != std::string::npos);
+    VERIFICAR(estructurado(s, "scene_object_get", {{"proyecto", "Escenas1"}, {"escena", "principal"}, {"id", 0}})["objeto"].dump().find("PropiedadesEscena") == std::string::npos);
+
+    // Escena que no esta en el indice.
+    VERIFICAR(contiene(textoError(s, "scene_read", {{"proyecto", "Escenas1"}, {"escena", "Nivel 9"}}), "scene_list"));
+}

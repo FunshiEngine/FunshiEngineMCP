@@ -75,6 +75,7 @@ Decisiones:
 | `asset_music_create` | Musica WAV con secuenciador por pasos | `asset.music.create` |
 | `asset_mesh_create` | Modelo `.obj` armado con primitivas | `asset.mesh.create` |
 | `asset_info` | Describe imagenes, WAV, `.obj` y terrenos | `asset.info`, `asset.audio.info`, `asset.mesh.info` |
+| `scene_list` | Escenas del proyecto: id, nombre, cual es la inicial y si ya tiene algo guardado | `scene.list` |
 | `scene_read` | Arbol de objetos de la escena, con filtros por nombre, tag y profundidad | `scene.hierarchy` |
 | `scene_object_get` | Un objeto con todos sus componentes y el esquema de cada uno | `scene.object.get` |
 | `scene_create` | Escena vacia (o reemplaza la actual, que va a la papelera) | `scene.crear` |
@@ -84,8 +85,13 @@ Decisiones:
 | `scene_component_set` | Agrega un componente o cambia sus campos | `scene.object.addcomponent`, `setcomponent` |
 | `scene_component_remove` | Quita un componente (el Transform no se puede quitar) | `scene.object.removecomponent` |
 
-Las herramientas `scene_*` leen y escriben la escena guardada (`Memory/Binarios`) con la biblioteca
-FunshiEngineSceneSerialization, en el mismo formato que el motor. Las rutas de assets de los componentes van
+Las herramientas `scene_*` leen y escriben las escenas guardadas del proyecto con la biblioteca
+FunshiEngineSceneSerialization, en el mismo formato que el motor. Un proyecto puede tener varias escenas,
+listadas en `Memory/Escenas.json`: todas las herramientas aceptan `escena` (id o nombre, como los da
+`scene_list`) y sin ella usan la escena inicial. Un proyecto sin ese indice tiene una sola escena,
+`Principal`, en `Memory/Binarios/Scene`. Las propiedades de la escena (luz ambiente, niebla, gravedad y
+fondo 2D) son el componente `PropiedadesEscena` del objeto raiz (id 0) y se cambian con
+`scene_component_set`. Las rutas de assets de los componentes van
 relativas a `src<Nombre>` y se validan como las de `file_*`. Los componentes que la biblioteca no conoce se
 conservan tal cual, pero no se pueden editar ni guardar como prefab.
 

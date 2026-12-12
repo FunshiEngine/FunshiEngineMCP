@@ -1,6 +1,10 @@
-// Herramientas de escenas: leen y editan la escena guardada de un proyecto
-// (Memory/Binarios/Scene) con FunshiEngineSceneSerialization, la biblioteca
-// que usa el motor para el mismo formato. No hace falta el motor ni OpenGL.
+// Herramientas de escenas: leen y editan las escenas guardadas de un proyecto
+// con FunshiEngineSceneSerialization, la biblioteca que usa el motor para el
+// mismo formato. No hace falta el motor ni OpenGL.
+//
+// Un proyecto puede tener varias escenas, listadas en Memory/Escenas.json. Cada
+// herramienta acepta 'escena' (id o nombre); sin ella se usa la escena inicial.
+// Un proyecto sin indice tiene una sola escena, en Memory/Binarios/Scene.
 //
 // Reglas de escritura:
 //  - si el editor tiene la escena abierta con cambios sin guardar
@@ -18,6 +22,7 @@
 
 #include "funshi/escena/BanderaEditor.h"
 #include "funshi/escena/Escena.h"
+#include "funshi/escena/Escenas.h"
 #include "funshi/escena/Json.h"
 #include "funshi/escena/Prefab.h"
 #include "herramientas/Comun.h"
@@ -28,6 +33,7 @@ namespace funshi::mcp {
 
 using namespace comun;
 namespace esc = funshi::escena;
+namespace escenas = funshi::escena::escenas;
 
 namespace {
 
@@ -38,19 +44,62 @@ constexpr std::size_t kLargoMaximoNombre = esc::kLargoNombre - 1;
 
 struct CtxEscena {
     Proyecto proyecto;
+    escenas::Entrada escena;  // la del indice (o la principal si no hay indice)
     esc::RutasEscena rutas;
     std::string raizAssets;  // src<Nombre>, como EditorConfig::raizAssets del editor
     fs::path src;
     fs::path memory;
 };
 
-CtxEscena contextoDe(const std::string& nombre) {
-    CtxEscena c{requerirProyecto(nombre), {}, {}, {}, {}};
+escenas::Indice leerIndice(const Proyecto& p) {
+    escenas::Indice indice;
+    std::string error;
+    if (!escenas::leer(escenas::rutaIndice(ProjectPaths::directorioMemory(p.nombre)), indice, error)) {
+        throw ErrorHerramienta("No se pudo leer el indice de escenas de '" + p.nombre + "': " + error);
+    }
+    return indice;
+}
+
+// Busca por id y, si no, por nombre.
+const escenas::Entrada* buscarEscena(const escenas::Indice& indice, const std::string& escena) {
+    if (const auto* e = escenas::buscarPorId(indice, escena)) return e;
+    return escenas::buscarPorNombre(indice, escena);
+}
+
+CtxEscena contextoDe(const std::string& nombre, const std::string& escena = std::string()) {
+    CtxEscena c{requerirProyecto(nombre), {}, {}, {}, {}, {}};
     c.memory = carpetaMemory(c.proyecto);
     c.src = carpetaSrc(c.proyecto);
-    c.rutas = esc::RutasEscena::desdeMemoria(ProjectPaths::directorioMemory(c.proyecto.nombre));
+    const escenas::Indice indice = leerIndice(c.proyecto);
+    if (escena.empty()) {
+        c.escena = escenas::inicial(indice);
+    } else {
+        const escenas::Entrada* e = buscarEscena(indice, escena);
+        if (e == nullptr) {
+            std::string nombres;
+            for (const auto& x : indice.escenas) nombres += (nombres.empty() ? "" : ", ") + ("'" + x.nombre + "'");
+            throw ErrorHerramienta("El proyecto '" + c.proyecto.nombre + "' no tiene una escena '" + escena +
+                                   "'. Escenas: " + nombres + " (mira scene_list).");
+        }
+        c.escena = *e;
+    }
+    c.rutas = esc::RutasEscena::desdePrefijo(ProjectPaths::directorioMemory(c.proyecto.nombre), c.escena.prefijo);
     c.raizAssets = ProjectPaths::directorioSrc(c.proyecto.nombre);
     return c;
+}
+
+CtxEscena contextoDeArgs(const json& a) {
+    return contextoDe(a["proyecto"].get<std::string>(), a.value("escena", std::string()));
+}
+
+std::string describir(const CtxEscena& c) {
+    return "la escena '" + c.escena.nombre + "' de '" + c.proyecto.nombre + "'";
+}
+
+json propiedadEscena() {
+    return {{"type", "string"},
+            {"minLength", 1},
+            {"description", "Id o nombre de la escena (mira scene_list). Sin esto se usa la escena inicial."}};
 }
 
 std::mutex& mutexDe(const std::string& proyecto) {
@@ -69,18 +118,17 @@ bool existeEscena(const CtxEscena& c) {
 
 esc::Escena cargar(const CtxEscena& c) {
     auto escena = esc::Escena::cargar(c.rutas, {c.raizAssets});
-    if (!escena) throw ErrorHerramienta("No se pudo leer la escena de '" + c.proyecto.nombre + "': " + escena.error());
+    if (!escena) throw ErrorHerramienta("No se pudo leer " + describir(c) + ": " + escena.error());
     return std::move(escena).valor();
 }
 
 // Escena para editar: tiene que existir.
 esc::Escena cargarExistente(const CtxEscena& c) {
     if (!existeEscena(c)) {
-        throw ErrorHerramienta("El proyecto '" + c.proyecto.nombre +
-                               "' todavia no tiene escena guardada. Creala con scene_create.");
+        throw ErrorHerramienta("Todavia no hay nada guardado en " + describir(c) + ". Creala con scene_create.");
     }
     esc::Escena escena = cargar(c);
-    if (escena.vacia()) throw ErrorHerramienta("La escena de '" + c.proyecto.nombre + "' no tiene objeto raiz");
+    if (escena.vacia()) throw ErrorHerramienta("No hay objeto raiz en " + describir(c));
     return escena;
 }
 
@@ -175,7 +223,7 @@ struct FiltroLectura {
 };
 
 json leerEscena(const CtxEscena& c, const FiltroLectura& filtro) {
-    json r = {{"proyecto", c.proyecto.nombre}};
+    json r = {{"proyecto", c.proyecto.nombre}, {"escena", {{"id", c.escena.id}, {"nombre", c.escena.nombre}}}};
     if (!existeEscena(c)) {
         r["existe"] = false;
         r["total"] = 0;
@@ -311,6 +359,10 @@ std::string ponerComponente(const CtxEscena& c, esc::Objeto& objeto, const json&
         throw ErrorHerramienta("El tipo de componente '" + tipo + "' no se puede editar desde aca. Tipos: " +
                                listaTipos());
     }
+    // Las propiedades de la escena son de la escena entera: solo las tiene la raiz.
+    if (tipo == "PropiedadesEscena" && objeto.id != 0) {
+        throw ErrorHerramienta("PropiedadesEscena va solo en la raiz de la escena (id 0)");
+    }
     json campos = componente;
     campos.erase("type");
     if (esc::Componente* existente = objeto.buscar(tipo)) {
@@ -392,12 +444,12 @@ void registrarEscenas(Catalogo& cat) {
     cat.agregar({
         "scene_read",
         "Leer la escena",
-        "Lista los objetos de la escena guardada de un proyecto en preorden (el mismo orden que la "
+        "Lista los objetos de una escena guardada de un proyecto en preorden (el mismo orden que la "
         "jerarquia del editor): id, nombre, tag, si esta activo, padre, hijos, transform local y tipos de "
         "componentes. Con 'nombre' (contiene, sin distinguir mayusculas) o 'tag' (exacto) filtra; con "
         "'profundidad' corta el arbol (0 = solo la raiz). Si el proyecto no tiene escena devuelve "
         "existe: false. Para ver los campos de un objeto usa scene_object_get. No modifica nada.",
-        esquemaObjeto({{"proyecto", propiedadProyecto()},
+        esquemaObjeto({{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
                        {"nombre", {{"type", "string"}, {"description", "Solo objetos cuyo nombre contiene este texto."}}},
                        {"tag", {{"type", "string"}, {"description", "Solo objetos con este tag."}}},
                        {"profundidad", {{"type", "integer"}, {"minimum", 0}, {"description", "Profundidad maxima."}}},
@@ -407,9 +459,41 @@ void registrarEscenas(Catalogo& cat) {
         salidaEscena(),
         true, false, true,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             return ResultadoHerramienta{leerEscena(c, filtroDe(a)), {}};
+        },
+    });
+
+    cat.agregar({
+        "scene_list",
+        "Listar las escenas",
+        "Lista las escenas de un proyecto en el orden del panel Escenas del editor: id, nombre, si es la "
+        "inicial (con la que arranca el juego) y si ya tiene algo guardado. El id o el nombre se pasan como "
+        "'escena' al resto de las herramientas scene_*; sin 'escena' usan la inicial. Un proyecto sin "
+        "indice de escenas tiene una sola, 'Principal'. No modifica nada.",
+        esquemaObjeto({{"proyecto", propiedadProyecto()}}, {"proyecto"}),
+        esquemaSalida({{"proyecto", {{"type", "string"}}},
+                       {"inicial", {{"type", "string"}}},
+                       {"escenas", {{"type", "array"}, {"items", {{"type", "object"}}}}}},
+                      {"proyecto", "inicial", "escenas"}),
+        true, false, true,
+        [](const json& a) {
+            const Proyecto p = requerirProyecto(a["proyecto"].get<std::string>());
+            std::lock_guard<std::mutex> l(mutexDe(p.nombre));
+            const escenas::Indice indice = leerIndice(p);
+            const std::string memory = ProjectPaths::directorioMemory(p.nombre);
+            const std::string inicial = escenas::inicial(indice).id;
+            json lista = json::array();
+            for (const auto& e : indice.escenas) {
+                std::error_code ec;
+                const auto rutas = esc::RutasEscena::desdePrefijo(memory, e.prefijo);
+                lista.push_back({{"id", e.id},
+                                 {"nombre", e.nombre},
+                                 {"inicial", e.id == inicial},
+                                 {"existe", fs::exists(fs::u8path(rutas.indice()), ec)}});
+            }
+            return ResultadoHerramienta{{{"proyecto", p.nombre}, {"inicial", inicial}, {"escenas", lista}}, {}};
         },
     });
 
@@ -420,7 +504,9 @@ void registrarEscenas(Catalogo& cat) {
         "a src<Nombre>), su padre y sus hijos. Los componentes que este servidor todavia no sabe leer se "
         "conservan y salen en unsupportedComponents. 'esquemas' trae los campos que acepta "
         "scene_component_set para cada tipo. No modifica nada.",
-        esquemaObjeto({{"proyecto", propiedadProyecto()}, {"id", propiedadId("Id del objeto (0 es la raiz).")}},
+        esquemaObjeto({{"proyecto", propiedadProyecto()},
+                       {"escena", propiedadEscena()},
+                       {"id", propiedadId("Id del objeto (0 es la raiz).")}},
                       {"proyecto", "id"}),
         esquemaSalida({{"objeto", {{"type", "object"}}},
                        {"parentId", {{"type", {"integer", "null"}}}},
@@ -429,7 +515,7 @@ void registrarEscenas(Catalogo& cat) {
                       {"objeto", "parentId", "children", "esquemas"}),
         true, false, true,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             esc::Escena escena = cargarExistente(c);
             const auto id = a["id"].get<std::int32_t>();
@@ -453,10 +539,12 @@ void registrarEscenas(Catalogo& cat) {
     cat.agregar({
         "scene_create",
         "Crear la escena",
-        "Crea la escena de un proyecto que todavia no tiene: solo el objeto raiz 'Scene' (id 0), igual que "
-        "un proyecto nuevo en el editor. Si ya hay escena falla, salvo reemplazar: true, que manda la "
-        "escena anterior a la papelera (carpeta Memory/papelera) y empieza de cero.",
+        "Guarda por primera vez una escena del proyecto (la inicial, o la de 'escena'): solo el objeto "
+        "raiz 'Scene' (id 0), igual que un proyecto nuevo en el editor. Si esa escena ya tiene algo "
+        "guardado falla, salvo reemplazar: true, que manda lo anterior a la papelera (carpeta "
+        "Memory/papelera) y empieza de cero. Las escenas nuevas se agregan desde el editor o la CLI.",
         esquemaObjeto({{"proyecto", propiedadProyecto()},
+                       {"escena", propiedadEscena()},
                        {"reemplazar",
                         {{"type", "boolean"}, {"description", "Reemplazar una escena existente. Por defecto false."}}}},
                       {"proyecto"}),
@@ -466,14 +554,17 @@ void registrarEscenas(Catalogo& cat) {
                       {"proyecto", "reemplazada"}),
         false, true, false,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
-            json r = {{"proyecto", c.proyecto.nombre}, {"reemplazada", false}, {"papeleraId", nullptr}};
+            json r = {{"proyecto", c.proyecto.nombre},
+                      {"escena", {{"id", c.escena.id}, {"nombre", c.escena.nombre}}},
+                      {"reemplazada", false},
+                      {"papeleraId", nullptr}};
             if (existeEscena(c)) {
                 if (!a.value("reemplazar", false)) {
-                    throw ErrorHerramienta("El proyecto '" + c.proyecto.nombre +
-                                           "' ya tiene escena. Usa reemplazar: true para empezar de cero.");
+                    throw ErrorHerramienta("Ya hay algo guardado en " + describir(c) +
+                                           ". Usa reemplazar: true para empezar de cero.");
                 }
                 // La escena vieja entera (indice, .db y manifiesto) va a la
                 // papelera como una carpeta, para poder recuperarla a mano.
@@ -512,7 +603,7 @@ void registrarEscenas(Catalogo& cat) {
         "activo, transform y componentes. Devuelve los ids nuevos en el mismo orden. Si algo falla no se "
         "guarda nada.",
         esquemaObjeto(
-            {{"proyecto", propiedadProyecto()},
+            {{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
              {"objetos",
               {{"type", "array"},
                {"minItems", 1},
@@ -530,7 +621,7 @@ void registrarEscenas(Catalogo& cat) {
         salidaIds(),
         false, false, false,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
             esc::Escena escena = cargarExistente(c);
@@ -582,7 +673,7 @@ void registrarEscenas(Catalogo& cat) {
         "objetos. padreId mueve el objeto con sus hijos (0 = raiz); no se puede mover un objeto dentro de "
         "si mismo o de un hijo suyo. Si algo falla no se guarda nada.",
         esquemaObjeto(
-            {{"proyecto", propiedadProyecto()},
+            {{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
              {"objetos",
               {{"type", "array"},
                {"minItems", 1},
@@ -599,7 +690,7 @@ void registrarEscenas(Catalogo& cat) {
         salidaIds(),
         false, false, true,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
             esc::Escena escena = cargarExistente(c);
@@ -642,7 +733,7 @@ void registrarEscenas(Catalogo& cat) {
         ".prefab, con la misma entrada que usa FunshiCLI, asi 'FunshiCLI trash.restore' lo devuelve. Un "
         "objeto con componentes que este servidor no sabe leer no se puede pasar a .prefab: para borrarlo "
         "igual hace falta sinPapelera: true. La raiz (id 0) no se borra.",
-        esquemaObjeto({{"proyecto", propiedadProyecto()},
+        esquemaObjeto({{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
                        {"ids",
                         {{"type", "array"},
                          {"minItems", 1},
@@ -661,7 +752,7 @@ void registrarEscenas(Catalogo& cat) {
                       {"borrados"}),
         false, true, false,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
             esc::Escena escena = cargarExistente(c);
@@ -754,7 +845,7 @@ void registrarEscenas(Catalogo& cat) {
             listaTipos() +
             ". Las rutas de assets son relativas a src<Nombre> y el archivo tiene que existir. "
             "scene_object_get devuelve los campos de cada tipo en 'esquemas'. Si algo falla no se guarda nada.",
-        esquemaObjeto({{"proyecto", propiedadProyecto()},
+        esquemaObjeto({{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
                        {"cambios",
                         {{"type", "array"},
                          {"minItems", 1},
@@ -766,7 +857,7 @@ void registrarEscenas(Catalogo& cat) {
         esquemaSalida({{"resultados", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"resultados"}),
         false, false, true,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
             esc::Escena escena = cargarExistente(c);
@@ -798,7 +889,7 @@ void registrarEscenas(Catalogo& cat) {
         "Quitar componentes",
         "Quita componentes de uno o varios objetos, por tipo. El Transform no se quita (todo objeto tiene "
         "uno). Si un objeto no tiene un tipo pedido, falla y no se guarda nada.",
-        esquemaObjeto({{"proyecto", propiedadProyecto()},
+        esquemaObjeto({{"proyecto", propiedadProyecto()}, {"escena", propiedadEscena()},
                        {"cambios",
                         {{"type", "array"},
                          {"minItems", 1},
@@ -813,7 +904,7 @@ void registrarEscenas(Catalogo& cat) {
         esquemaSalida({{"resultados", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"resultados"}),
         false, true, false,
         [](const json& a) {
-            const CtxEscena c = contextoDe(a["proyecto"].get<std::string>());
+            const CtxEscena c = contextoDeArgs(a);
             std::lock_guard<std::mutex> l(mutexDe(c.proyecto.nombre));
             verificarEditor(c);
             esc::Escena escena = cargarExistente(c);
