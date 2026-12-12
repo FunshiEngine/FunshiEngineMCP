@@ -82,6 +82,30 @@ endif()
 # Argon2id para guardar las claves de los usuarios y XChaCha20-Poly1305 para
 # cifrar en disco el archivo de usuarios. Dos archivos C sin dependencias,
 # licencia BSD-2-Clause o CC0-1.0 a eleccion. Fijado por commit (tag 4.0.3).
+# --- FunshiEngineSceneSerialization ---------------------------------------------
+# Lee y escribe las escenas guardadas (Memory/Binarios/Scene) en el mismo formato
+# que el motor. Usa el nlohmann/json de FunshiEngineAssets.
+set(FUNSHI_MCP_ESCENA_COMMIT "198e413ff22dbe0d6a63037e15bb0aedb1c55a7c" CACHE STRING
+    "Commit de FunshiEngineSceneSerialization (version 0.0.01)")
+set(FUNSHI_ESCENA_SOURCE_DIR "" CACHE PATH
+    "Raiz de un checkout local de FunshiEngineSceneSerialization (vacio: descargar)")
+if(FUNSHI_ASSETS_SOURCE_DIR)
+    set(_funshi_assets_raiz "${FUNSHI_ASSETS_SOURCE_DIR}")
+else()
+    set(_funshi_assets_raiz "${funshi_assets_SOURCE_DIR}")
+endif()
+set(FUNSHI_ESCENA_TESTS OFF CACHE BOOL "" FORCE)
+set(FUNSHI_ESCENA_NLOHMANN_INCLUDE "${_funshi_assets_raiz}/extern" CACHE PATH
+    "nlohmann/json para FunshiEngineSceneSerialization")
+if(FUNSHI_ESCENA_SOURCE_DIR)
+    add_subdirectory(${FUNSHI_ESCENA_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_escena EXCLUDE_FROM_ALL)
+else()
+    FetchContent_Declare(funshi_escena
+        GIT_REPOSITORY https://github.com/FunshiEngine/FunshiEngineSceneSerialization.git
+        GIT_TAG ${FUNSHI_MCP_ESCENA_COMMIT})
+    FetchContent_MakeAvailable(funshi_escena)
+endif()
+
 set(FUNSHI_MCP_MONOCYPHER_COMMIT "ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f" CACHE STRING
     "Commit de Monocypher (tag 4.0.3)")
 FetchContent_Declare(monocypher

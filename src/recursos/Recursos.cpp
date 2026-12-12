@@ -98,6 +98,11 @@ json listar() {
                          {"title", "Diagnosticos de " + nombre},
                          {"description", "Ultimos 200 eventos que registro el motor para este proyecto."},
                          {"mimeType", "application/json"}});
+        lista.push_back({{"uri", base + "/escena"},
+                         {"name", "proyecto/" + nombre + "/escena"},
+                         {"title", "Escena de " + nombre},
+                         {"description", "Objetos de la escena guardada, como scene_read sin filtros."},
+                         {"mimeType", "application/json"}});
     }
     return lista;
 }
@@ -116,6 +121,11 @@ json plantillas() {
         {{"uriTemplate", "funshi://proyecto/{nombre}/diagnosticos"},
          {"name", "diagnosticos"},
          {"title", "Diagnosticos de un proyecto"},
+         {"mimeType", "application/json"}},
+        {{"uriTemplate", "funshi://proyecto/{nombre}/escena"},
+         {"name", "escena"},
+         {"title", "Escena de un proyecto"},
+         {"description", "Objetos de la escena guardada, como scene_read sin filtros."},
          {"mimeType", "application/json"}},
         {{"uriTemplate", "funshi://proyecto/{nombre}/archivo/{+ruta}"},
          {"name", "archivo"},
@@ -145,6 +155,13 @@ json leer(const std::string& uri) {
         FiltroDiagnosticos filtro;
         filtro.limite = 200;
         return textoJson(uri, leerDiagnosticos(p.nombre, filtro));
+    }
+    if (partes.size() == 3 && partes[2] == "escena") {
+        try {
+            return textoJson(uri, leerEscenaCompleta(p.nombre));
+        } catch (const ErrorHerramienta& e) {
+            throw ErrorRpc(codigos::kErrorInterno, e.what(), {{"uri", uri}});
+        }
     }
     if (partes.size() >= 4 && partes[2] == "archivo") {
         const std::string prefijo = "proyecto/" + partes[1] + "/archivo/";

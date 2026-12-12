@@ -139,7 +139,9 @@ json detalleProyecto(const Proyecto& p) {
             if (texto::empiezaCon(nombre, "ObjectN") && texto::terminaCon(nombre, ".db")) ++objetos;
         }
     }
-    d["escena"] = {{"carpeta", escena.string()}, {"objetos", objetos}};
+    d["escena"] = {{"carpeta", escena.string()},
+                   {"existe", fs::exists(fs::u8path(ProjectPaths::rutaSceneBBDD(p.nombre)), ec)},
+                   {"objetos", objetos}};
 
     const auto eventos = RegistroDiagnosticos::leerArchivo(archivoDiagnosticos(p.nombre), 100000);
     std::size_t errores = 0;
@@ -276,11 +278,6 @@ std::string tipoAsset(const fs::path& ruta) {
 
 namespace {
 
-fs::path carpetaPapelera(const Proyecto& p) {
-    // FunshiCLI: dirname(<Memory>/undo_history.json) / "papelera".
-    return carpetaMemory(p) / "papelera";
-}
-
 std::string ahoraLocalIso() {
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
@@ -296,19 +293,46 @@ std::string ahoraLocalIso() {
 
 }  // namespace
 
-int moverAPapelera(const Proyecto& p, const std::string& rutaRelativa, const fs::path& rutaAbsoluta,
-                   std::string& error) {
-    const fs::path papelera = carpetaPapelera(p);
-    std::error_code ec;
-    fs::create_directories(papelera, ec);
-    const fs::path indiceRuta = papelera / "indice.json";
+namespace {
 
+// Agrega una entrada a <Memory>/papelera/indice.json con el siguiente id,
+// como `anotar` de FunshiCLI. Devuelve el id o -1 con el motivo en error.
+int anotarEnPapelera(const Proyecto& p, json entrada, std::string& error) {
+    const fs::path indiceRuta = carpetaPapelera(p) / "indice.json";
     json indice = leerJsonArchivo(indiceRuta);
     if (!indice.is_object()) indice = json::object();
     if (!indice.contains("entradas") || !indice["entradas"].is_array()) indice["entradas"] = json::array();
     if (!indice.contains("siguiente") || !indice["siguiente"].is_number_integer()) indice["siguiente"] = 1;
     const int id = indice["siguiente"].get<int>();
+    indice["siguiente"] = id + 1;
+    entrada["id"] = id;
+    entrada["deletedAt"] = ahoraLocalIso();
+    indice["entradas"].push_back(std::move(entrada));
+    if (!rutas::escribirAtomico(indiceRuta, indice.dump(2), error)) return -1;
+    return id;
+}
 
+int siguienteIdPapelera(const Proyecto& p) {
+    const json indice = leerJsonArchivo(carpetaPapelera(p) / "indice.json");
+    if (indice.is_object() && indice.contains("siguiente") && indice["siguiente"].is_number_integer())
+        return indice["siguiente"].get<int>();
+    return 1;
+}
+
+}  // namespace
+
+fs::path carpetaPapelera(const Proyecto& p) {
+    // FunshiCLI: dirname(<Memory>/undo_history.json) / "papelera".
+    return carpetaMemory(p) / "papelera";
+}
+
+int moverAPapelera(const Proyecto& p, const std::string& rutaRelativa, const fs::path& rutaAbsoluta,
+                   std::string& error) {
+    const fs::path papelera = carpetaPapelera(p);
+    std::error_code ec;
+    fs::create_directories(papelera, ec);
+
+    const int id = siguienteIdPapelera(p);
     const bool esCarpeta = fs::is_directory(rutaAbsoluta, ec);
     const fs::path guardado = papelera / std::to_string(id) / rutaAbsoluta.filename();
     fs::create_directories(guardado.parent_path(), ec);
@@ -324,16 +348,25 @@ int moverAPapelera(const Proyecto& p, const std::string& rutaRelativa, const fs:
         fs::remove_all(rutaAbsoluta, ec);
     }
 
-    indice["siguiente"] = id + 1;
-    indice["entradas"].push_back({{"kind", "archivo"},
-                                  {"path", rutaRelativa},
-                                  {"type", esCarpeta ? "directory" : "file"},
-                                  {"stored", rutas::aUtf8(guardado.lexically_relative(papelera))},
-                                  {"references", json::array()},
-                                  {"id", id},
-                                  {"deletedAt", ahoraLocalIso()}});
-    if (!rutas::escribirAtomico(indiceRuta, indice.dump(2), error)) return -1;
-    return id;
+    return anotarEnPapelera(p,
+                            {{"kind", "archivo"},
+                             {"path", rutaRelativa},
+                             {"type", esCarpeta ? "directory" : "file"},
+                             {"stored", rutas::aUtf8(guardado.lexically_relative(papelera))},
+                             {"references", json::array()}},
+                            error);
+}
+
+int anotarObjetoEnPapelera(const Proyecto& p, const std::string& nombre, int idObjeto, int padreId,
+                           const fs::path& prefab, std::string& error) {
+    return anotarEnPapelera(p,
+                            {{"kind", "objeto"},
+                             {"name", nombre},
+                             {"type", "Objeto"},
+                             {"objectId", idObjeto},
+                             {"parentId", padreId},
+                             {"prefab", rutas::aUtf8(prefab)}},
+                            error);
 }
 
 }  // namespace funshi::mcp::comun

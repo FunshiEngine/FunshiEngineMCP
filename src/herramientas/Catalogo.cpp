@@ -85,6 +85,7 @@ Catalogo crearCatalogo(bool soloLectura) {
     registrarArchivos(c);
     registrarDiagnosticos(c);
     registrarAssets(c);
+    registrarEscenas(c);
     return c;
 }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(FunshiEngineMCP VERSION 1.0.0 LANGUAGES C CXX)
+project(FunshiEngineMCP VERSION 1.1.0 LANGUAGES C CXX)
 
 # C++17 como el resto del ecosistema (motor, CLI y Assets).
 set(CMAKE_CXX_STANDARD 17)
@@ -37,6 +37,7 @@ add_library(funshi_mcp_core STATIC
     ${SRC_DIR}/herramientas/Archivos.cpp
     ${SRC_DIR}/herramientas/Diagnosticos.cpp
     ${SRC_DIR}/herramientas/Assets.cpp
+    ${SRC_DIR}/herramientas/Escenas.cpp
     ${SRC_DIR}/recursos/Recursos.cpp
     ${SRC_DIR}/recursos/Prompts.cpp
     ${SRC_DIR}/util/Texto.cpp
@@ -53,6 +54,7 @@ target_compile_definitions(funshi_mcp_core PUBLIC
 target_link_libraries(funshi_mcp_core PUBLIC
     funshi_mcp_motor
     funshi_assets
+    funshi::escena
     funshi_mcp_monocypher)
 if(FUNSHI_MCP_CON_CURL)
     target_link_libraries(funshi_mcp_core PRIVATE ${FUNSHI_MCP_CURL_TARGET})
@@ -84,6 +86,7 @@ if(FUNSHI_MCP_BUILD_TESTS)
         tests/Pruebas.cpp
         tests/PruebasProtocolo.cpp
         tests/PruebasHerramientas.cpp
+        tests/PruebasEscena.cpp
         tests/PruebasHttp.cpp
         tests/PruebasOAuth.cpp
         tests/PruebasCuentas.cpp)

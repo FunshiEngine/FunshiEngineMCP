@@ -27,10 +27,10 @@ cliente MCP ──stdio / HTTP──▶ transporte ──▶ Servidor (dos eras 
 |---|---|
 | `src/protocolo` | JSON-RPC, despacho por metodo, negociacion de version y validador de JSON Schema (subconjunto 2020-12) |
 | `src/transporte` | stdio (un JSON por linea) y Streamable HTTP |
-| `src/herramientas` | catalogo de herramientas: proyectos, archivos, diagnosticos y assets |
+| `src/herramientas` | catalogo de herramientas: proyectos, archivos, diagnosticos, assets y escenas |
 | `src/recursos` | recursos `funshi://` y prompts |
 | `src/util` | texto (base64, URI, UTF-8), rutas seguras, sockets, entorno |
-| `cmake/Dependencias.cmake` | descarga el motor y Assets en versiones fijas |
+| `cmake/Dependencias.cmake` | descarga el motor, Assets y FunshiEngineSceneSerialization en versiones fijas |
 | `tests` | pruebas en proceso y de punta a punta |
 
 Decisiones:
@@ -43,13 +43,14 @@ Decisiones:
 - **Doble era del protocolo**: entiende la revision `2026-07-28` (sin handshake; cada solicitud trae la version
   en `_meta`, con `server/discover`) y las versiones que se negocian con `initialize` (`2025-11-25`,
   `2025-06-18`, `2025-03-26`), porque la mayoria de los clientes todavia usan estas.
-- **Pocas herramientas, cada una completa**: 18 herramientas de granularidad media, con nombres
+- **Pocas herramientas, cada una completa**: 26 herramientas de granularidad media, con nombres
   `grupo_accion`, descripciones que dicen que devuelven y cuando usarlas, `inputSchema` cerrado
   (`additionalProperties: false`) y `outputSchema` con `structuredContent`. Los errores que el modelo puede
   corregir vuelven como resultado con `isError: true` y un mensaje que dice como arreglarlo (por ejemplo, los
   nombres de proyecto disponibles).
 - **Seguridad**: ninguna ruta sale de `src<Nombre>` (se rechazan `..`, rutas absolutas y enlaces que escapan);
-  `file_delete` mueve a la papelera del proyecto en el mismo formato que la CLI; HTTP escucha en `127.0.0.1`,
+  `file_delete` y `scene_object_delete` mueven a la papelera del proyecto en el mismo formato que la CLI; las
+  herramientas de escena no escriben si el editor tiene cambios sin guardar; HTTP escucha en `127.0.0.1`,
   valida `Origin` y puede exigir un token; `--read-only` deja solo las herramientas que no escriben.
 
 ## Herramientas
@@ -74,11 +75,23 @@ Decisiones:
 | `asset_music_create` | Musica WAV con secuenciador por pasos | `asset.music.create` |
 | `asset_mesh_create` | Modelo `.obj` armado con primitivas | `asset.mesh.create` |
 | `asset_info` | Describe imagenes, WAV, `.obj` y terrenos | `asset.info`, `asset.audio.info`, `asset.mesh.info` |
+| `scene_read` | Arbol de objetos de la escena, con filtros por nombre, tag y profundidad | `scene.hierarchy` |
+| `scene_object_get` | Un objeto con todos sus componentes y el esquema de cada uno | `scene.object.get` |
+| `scene_create` | Escena vacia (o reemplaza la actual, que va a la papelera) | `scene.crear` |
+| `scene_object_create` | Crea uno o varios objetos con transform y componentes (todo o nada) | `scene.objects.create` |
+| `scene_object_update` | Cambia nombre, tag, activo, transform o padre | `scene.object.settag`, `setactive`, `settransform`, `setparent` |
+| `scene_object_delete` | Borra un objeto y sus hijos a la papelera como prefab | `scene.object.delete` |
+| `scene_component_set` | Agrega un componente o cambia sus campos | `scene.object.addcomponent`, `setcomponent` |
+| `scene_component_remove` | Quita un componente (el Transform no se puede quitar) | `scene.object.removecomponent` |
 
-Lo que queda para FunshiCLI: todo lo que necesita el motor corriendo (escenas, objetos, componentes,
-simulacion, render, scripts, tilemaps, UI, Android y exportacion), materiales PBR, skyboxes, terrenos, pixel art y la
-configuracion de proyecto. `file_delete` no limpia las referencias que una escena tenga al archivo (la CLI si,
-porque carga la escena).
+Las herramientas `scene_*` leen y escriben la escena guardada (`Memory/Binarios`) con la biblioteca
+FunshiEngineSceneSerialization, en el mismo formato que el motor. Las rutas de assets de los componentes van
+relativas a `src<Nombre>` y se validan como las de `file_*`. Los componentes que la biblioteca no conoce se
+conservan tal cual, pero no se pueden editar ni guardar como prefab.
+
+Lo que queda para FunshiCLI: todo lo que necesita el motor corriendo (simulacion, render, scripts, tilemaps,
+UI, Android y exportacion), materiales PBR, skyboxes, terrenos, pixel art y la configuracion de proyecto.
+`file_delete` no limpia las referencias que una escena tenga al archivo (la CLI si).
 
 ### Recursos y prompts
 
@@ -89,6 +102,7 @@ porque carga la escena).
 | `funshi://proyecto/{nombre}` | Detalle del proyecto |
 | `funshi://proyecto/{nombre}/configuracion` | `ConfiguracionProyecto.json` |
 | `funshi://proyecto/{nombre}/diagnosticos` | Ultimos 200 eventos |
+| `funshi://proyecto/{nombre}/escena` | Lo mismo que `scene_read` sin filtros |
 | `funshi://proyecto/{nombre}/archivo/{+ruta}` | Un archivo (texto, o base64 si es binario) |
 
 Los nombres y rutas van codificados con porcentaje (`Mi%20Juego`). Las herramientas que crean archivos
@@ -100,7 +114,7 @@ los diagnosticos).
 ## Compilar
 
 Requisitos: CMake 3.16 o mas nuevo, un compilador C++17 (GCC, Clang o MSVC) y `git` (CMake descarga el motor
-en el tag `v0.6.3`, FunshiEngineAssets y Monocypher en commits fijos). Para mandar correos por SMTP usa
+en el tag `v0.6.3`, FunshiEngineAssets, FunshiEngineSceneSerialization y Monocypher en commits fijos). Para mandar correos por SMTP usa
 libcurl si esta (en Debian/Ubuntu, `libcurl4-openssl-dev`); en Windows la compila sola. Sin libcurl compila
 igual (`-DFUNSHI_MCP_CORREO=OFF`).
 

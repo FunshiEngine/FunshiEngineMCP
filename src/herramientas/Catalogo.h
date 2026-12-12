@@ -74,6 +74,11 @@ void registrarEcosistemaYProyectos(Catalogo& catalogo);
 void registrarArchivos(Catalogo& catalogo);
 void registrarDiagnosticos(Catalogo& catalogo);
 void registrarAssets(Catalogo& catalogo);
+void registrarEscenas(Catalogo& catalogo);
+
+// Escena guardada de un proyecto, como scene_read sin filtros (para el recurso
+// funshi://proyecto/{nombre}/escena).
+json leerEscenaCompleta(const std::string& proyecto);
 
 // Catalogo completo de este servidor.
 Catalogo crearCatalogo(bool soloLectura);
