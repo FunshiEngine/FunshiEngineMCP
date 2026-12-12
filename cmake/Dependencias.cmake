@@ -14,8 +14,8 @@
 
 include(FetchContent)
 
-set(FUNSHI_MCP_MOTOR_TAG "v0.6.3" CACHE STRING "Tag de FunshiEngineOpenGL")
-set(FUNSHI_MCP_MOTOR_VERSION "0.6.3" CACHE STRING
+set(FUNSHI_MCP_MOTOR_TAG "v0.6.31" CACHE STRING "Tag de FunshiEngineOpenGL")
+set(FUNSHI_MCP_MOTOR_VERSION "0.6.31" CACHE STRING
     "Version de motor que se anota en los .fnep que crea el MCP")
 set(FUNSHI_MCP_ASSETS_COMMIT "dd7acdee12e45f9a2a7409c515f1c23df66bd0a0" CACHE STRING
     "Commit de FunshiEngineAssets (el mismo que fija la CLI)")
