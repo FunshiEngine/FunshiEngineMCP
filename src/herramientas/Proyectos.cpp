@@ -100,26 +100,42 @@ void registrarEcosistemaYProyectos(Catalogo& c) {
     c.agregar({
         "project_create",
         "Crear proyecto",
-        "Crea un proyecto vacio con la misma estructura que el editor: <Proyects>/<nombre>/ con "
-        "Memory/Binarios/Scene/, la carpeta de assets src<nombre>/ y el archivo <nombre>.fnep. "
-        "Falla si ya existe un proyecto con ese nombre (no pisa nada). El nombre no puede tener "
+        "Crea un proyecto vacio con la misma estructura que el editor: <ubicacion>/<nombre>/ "
+        "(por defecto <Proyects>/<nombre>/) con Memory/Binarios/Scene/, la carpeta de assets "
+        "src<nombre>/ y el archivo <nombre>.fnep, y lo registra en proyectos.json. Falla si ya "
+        "existe un proyecto con ese nombre (no pisa nada). El nombre no puede tener "
         "/ \\ : * ? \" < > | ni '..'. Devuelve el proyecto creado; despues se le agregan archivos "
         "con file_write y assets con las herramientas asset_*.",
         esquemaObjeto({{"nombre",
                         {{"type", "string"},
                          {"minLength", 1},
                          {"maxLength", 100},
-                         {"description", "Nombre del proyecto nuevo, por ejemplo 'MiJuego'."}}}},
+                         {"description", "Nombre del proyecto nuevo, por ejemplo 'MiJuego'."}}},
+                       {"ubicacion",
+                        {{"type", "string"},
+                         {"minLength", 1},
+                         {"description",
+                          "Carpeta padre opcional donde crear el proyecto (por defecto Proyects/)."}}}},
                       {"nombre"}),
         salidaProyectoResumen(),
         false, false, false,
         [](const json& a) {
             const std::string nombre = a["nombre"].get<std::string>();
+            const std::string ubicacion = a.value("ubicacion", std::string());
             const std::string problema = problemaConNombre(nombre);
             if (!problema.empty()) throw ErrorHerramienta(problema);
             if (buscarProyecto(nombre)) throw ErrorHerramienta("Ya existe un proyecto llamado '" + nombre + "'");
             std::error_code ec;
-            if (!ProjectManager::crearProyectoNuevo(nombre, ec)) {
+#ifdef FUNSHI_MCP_TIENE_REGISTRO_PROYECTOS
+            const bool creado = ProjectManager::crearProyectoNuevo(nombre, ec, ubicacion);
+#else
+            if (!ubicacion.empty()) {
+                throw ErrorHerramienta(
+                    "Esta compilacion del motor no soporta ubicaciones externas (actualiza FunshiEngineOpenGL)");
+            }
+            const bool creado = ProjectManager::crearProyectoNuevo(nombre, ec);
+#endif
+            if (!creado) {
                 throw ErrorHerramienta("No se pudo crear el proyecto '" + nombre + "': " +
                                        (ec ? ec.message() : std::string("error desconocido")));
             }
@@ -132,10 +148,11 @@ void registrarEcosistemaYProyectos(Catalogo& c) {
     c.agregar({
         "project_import",
         "Importar proyecto",
-        "Copia a la carpeta de proyectos un proyecto que esta en otro lugar del disco (por ejemplo "
-        "traido de otra computadora). 'origen' es la ruta absoluta a la carpeta del proyecto o a su "
-        "archivo .fnep. El origen no se modifica. Con 'nombre' se importa con otro nombre (se "
-        "renombra src<Nombre> y se reescribe el .fnep). Falla si ya hay un proyecto con ese nombre.",
+        "Importa un proyecto existente ubicado en otro lugar del disco registrandolo en "
+        "proyectos.json. Con 'vincular': true lo registra en su ubicacion actual sin copiar "
+        "archivos; con 'vincular': false (por defecto) lo copia a 'ubicacion' (o a Proyects/ si "
+        "no se indica) sin modificar el origen. 'origen' es la ruta absoluta a la carpeta del "
+        "proyecto o a su archivo .fnep.",
         esquemaObjeto({{"origen",
                         {{"type", "string"},
                          {"minLength", 1},
@@ -144,18 +161,47 @@ void registrarEcosistemaYProyectos(Catalogo& c) {
                         {{"type", "string"},
                          {"minLength", 1},
                          {"maxLength", 100},
-                         {"description", "Nombre con el que entra. Por defecto, el del origen."}}}},
+                         {"description", "Nombre con el que entra. Por defecto, el del origen."}}},
+                       {"vincular",
+                        {{"type", "boolean"},
+                         {"description",
+                          "Si es true, registra el proyecto en su ubicacion actual sin copiar archivos."}}},
+                       {"ubicacion",
+                        {{"type", "string"},
+                         {"minLength", 1},
+                         {"description",
+                          "Carpeta padre destino cuando se copia (vincular=false). Por defecto Proyects/."}}}},
                       {"origen"}),
         salidaProyectoResumen(),
         false, false, false,
         [](const json& a) {
+            const std::string rutaOrigen = a["origen"].get<std::string>();
+            const bool vincular = a.value("vincular", false);
+            const std::string ubicacion = a.value("ubicacion", std::string());
+#ifdef FUNSHI_MCP_TIENE_REGISTRO_PROYECTOS
+            const auto origen = ImportarProyecto::analizarParaRegistro(rutaOrigen);
+            if (!origen.valido()) throw ErrorHerramienta(textoProblemaImportar(origen.problema));
+            const std::string nombre = a.value("nombre", origen.nombre);
+            const std::string problema = problemaConNombre(nombre);
+            if (!problema.empty()) throw ErrorHerramienta(problema);
+            const auto resultado =
+                vincular ? ImportarProyecto::vincular(origen, nombre)
+                         : ImportarProyecto::importarEn(
+                               origen, nombre,
+                               ubicacion.empty() ? ProjectPaths::directorioProyects() : ubicacion);
+#else
+            if (vincular || !ubicacion.empty()) {
+                throw ErrorHerramienta(
+                    "Esta compilacion del motor no soporta vincular ni ubicaciones externas");
+            }
             const std::string raiz = ProjectPaths::directorioProyects();
-            const auto origen = ImportarProyecto::analizar(a["origen"].get<std::string>(), raiz);
+            const auto origen = ImportarProyecto::analizar(rutaOrigen, raiz);
             if (!origen.valido()) throw ErrorHerramienta(textoProblemaImportar(origen.problema));
             const std::string nombre = a.value("nombre", origen.nombre);
             const std::string problema = problemaConNombre(nombre);
             if (!problema.empty()) throw ErrorHerramienta(problema);
             const auto resultado = ImportarProyecto::importar(origen, nombre, raiz);
+#endif
             if (resultado != ImportarProyecto::Problema::Ninguno) {
                 throw ErrorHerramienta(textoProblemaImportar(resultado));
             }
