@@ -49,6 +49,61 @@ PRUEBA(proyectos_crear_listar_y_detalle) {
     VERIFICAR(textoError(s, "project_info", {{"proyecto", "NoExiste"}}).find("Plataformas") != std::string::npos);
 }
 
+#ifdef FUNSHI_MCP_TIENE_REGISTRO_PROYECTOS
+PRUEBA(proyectos_ubicacion_externa_y_vincular) {
+    Servidor s;
+    const json eco = estructurado(s, "ecosystem_info", json::object());
+    const fs::path baseTmp = fs::u8path(eco["funshiHome"].get<std::string>()) / "externos";
+    const fs::path carpetaCrear = baseTmp / "workspace";
+    const fs::path carpetaCopia = baseTmp / "copiados";
+    fs::create_directories(carpetaCrear);
+    fs::create_directories(carpetaCopia);
+
+    // Crear en una ubicacion externa y operar archivos sobre el.
+    const json creado = estructurado(
+        s, "project_create",
+        {{"nombre", "ExternoMCP"}, {"ubicacion", carpetaCrear.u8string()}});
+    VERIFICAR(creado["valido"].get<bool>());
+    VERIFICAR(fs::is_directory(carpetaCrear / "ExternoMCP" / "srcExternoMCP"));
+    estructurado(s, "file_write",
+                 {{"proyecto", "ExternoMCP"}, {"ruta", "notas.txt"}, {"contenido", "ok"}});
+    VERIFICAR(fs::is_regular_file(carpetaCrear / "ExternoMCP" / "srcExternoMCP" / "notas.txt"));
+
+    // Proyecto preexistente externo: vincular en sitio y copiar a otra ubicacion.
+    const fs::path externoManual = baseTmp / "DeOtroLado" / "RetroMCP";
+    fs::create_directories(externoManual / "Memory");
+    fs::create_directories(externoManual / "srcRetroMCP");
+    {
+        std::ofstream f(externoManual / "RetroMCP.fnep");
+        f << R"({"formato":"fnep","version":1,"nombre":"RetroMCP","motor":"0.6.31"})";
+    }
+
+    const json vinculado = estructurado(
+        s, "project_import",
+        {{"origen", externoManual.u8string()}, {"vincular", true}});
+    VERIFICAR_IGUAL(vinculado["nombre"].get<std::string>(), std::string("RetroMCP"));
+    VERIFICAR(fs::equivalent(fs::u8path(vinculado["ruta"].get<std::string>()), externoManual));
+
+    // Otra copia externa importada en ubicacion destino personalizada.
+    const fs::path otroExterno = baseTmp / "USB" / "OtroMCP";
+    fs::create_directories(otroExterno / "Memory");
+    fs::create_directories(otroExterno / "srcOtroMCP");
+    {
+        std::ofstream f(otroExterno / "OtroMCP.fnep");
+        f << R"({"formato":"fnep","version":1,"nombre":"OtroMCP","motor":"0.6.31"})";
+    }
+    const json copiado = estructurado(
+        s, "project_import",
+        {{"origen", otroExterno.u8string()},
+         {"nombre", "OtroCopiaMCP"},
+         {"vincular", false},
+         {"ubicacion", carpetaCopia.u8string()}});
+    VERIFICAR_IGUAL(copiado["nombre"].get<std::string>(), std::string("OtroCopiaMCP"));
+    VERIFICAR(fs::equivalent(fs::u8path(copiado["ruta"].get<std::string>()),
+                             carpetaCopia / "OtroCopiaMCP"));
+}
+#endif
+
 PRUEBA(ecosistema_informa_carpetas) {
     Servidor s;
     json e = estructurado(s, "ecosystem_info", json::object());

@@ -14,8 +14,8 @@
 
 include(FetchContent)
 
-set(FUNSHI_MCP_MOTOR_TAG "v0.6.31" CACHE STRING "Tag de FunshiEngineOpenGL")
-set(FUNSHI_MCP_MOTOR_VERSION "0.6.31" CACHE STRING
+set(FUNSHI_MCP_MOTOR_TAG "v0.6.34" CACHE STRING "Tag de FunshiEngineOpenGL")
+set(FUNSHI_MCP_MOTOR_VERSION "0.6.34" CACHE STRING
     "Version de motor que se anota en los .fnep que crea el MCP")
 set(FUNSHI_MCP_ASSETS_COMMIT "dd7acdee12e45f9a2a7409c515f1c23df66bd0a0" CACHE STRING
     "Commit de FunshiEngineAssets (el mismo que fija la CLI)")
@@ -46,7 +46,7 @@ if(NOT EXISTS "${_funshi_motor_src}/Configuracion/ProjectPaths.cpp")
     message(FATAL_ERROR "No se encontro el codigo del motor en ${_funshi_motor_raiz}")
 endif()
 
-add_library(funshi_mcp_motor STATIC
+set(_funshi_motor_fuentes
     ${_funshi_motor_src}/Configuracion/ProjectManager.cpp
     ${_funshi_motor_src}/Configuracion/Proyecto/ArchivoProyecto.cpp
     ${_funshi_motor_src}/Configuracion/Proyecto/ImportarProyecto.cpp
@@ -54,7 +54,18 @@ add_library(funshi_mcp_motor STATIC
     ${_funshi_motor_src}/Configuracion/UbicacionMotor.cpp
     ${_funshi_motor_src}/Diagnosticos/RegistroDiagnosticos.cpp
     ${_funshi_motor_src}/ExcepcionesCPP/RuntimeException.cpp)
+set(_funshi_tiene_registro_proyectos OFF)
+if(EXISTS "${_funshi_motor_src}/Configuracion/Proyecto/RegistroProyectos.cpp")
+    list(APPEND _funshi_motor_fuentes
+        ${_funshi_motor_src}/Configuracion/Proyecto/RegistroProyectos.cpp)
+    set(_funshi_tiene_registro_proyectos ON)
+endif()
+
+add_library(funshi_mcp_motor STATIC ${_funshi_motor_fuentes})
 target_include_directories(funshi_mcp_motor PUBLIC ${_funshi_motor_src})
+if(_funshi_tiene_registro_proyectos)
+    target_compile_definitions(funshi_mcp_motor PUBLIC FUNSHI_MCP_TIENE_REGISTRO_PROYECTOS=1)
+endif()
 # nlohmann/json del motor: privado, el MCP usa el de FunshiEngineAssets (misma
 # version 3.11.3) para no tener dos copias en la ruta de includes publica.
 target_include_directories(funshi_mcp_motor PRIVATE ${_funshi_motor_ext})
