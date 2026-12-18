@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(FunshiEngineMCP VERSION 1.2.00 LANGUAGES C CXX)
+project(FunshiEngineMCP VERSION 1.2.01 LANGUAGES C CXX)
 
 # C++17 como el resto del ecosistema (motor, CLI y Assets).
 set(CMAKE_CXX_STANDARD 17)
@@ -51,7 +51,7 @@ add_library(funshi_mcp_core STATIC
 )
 target_include_directories(funshi_mcp_core PUBLIC ${SRC_DIR})
 target_compile_definitions(funshi_mcp_core PUBLIC
-    FUNSHI_MCP_VERSION="1.2.00")
+    FUNSHI_MCP_VERSION="1.2.01")
 target_link_libraries(funshi_mcp_core PUBLIC
     funshi_mcp_motor
     funshi_assets
