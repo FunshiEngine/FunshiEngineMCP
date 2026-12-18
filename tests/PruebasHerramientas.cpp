@@ -270,3 +270,22 @@ PRUEBA(prompts_listar_y_obtener) {
     VERIFICAR_IGUAL(pruebas::moderna(s, "prompts/get", {{"name", "nada"}})["error"]["code"].get<int>(),
                     codigos::kParametrosInvalidos);
 }
+
+PRUEBA(logs_tail_filtra_por_modulo) {
+    Servidor s;
+    const json eco = estructurado(s, "ecosystem_info", json::object());
+    const fs::path logsDir = fs::u8path(eco["carpetaDatos"].get<std::string>()) / "logs";
+    fs::create_directories(logsDir);
+    const fs::path logFile = logsDir / "FunshiEngineGL_2026-12-18_000001.log";
+    {
+        std::ofstream f(logFile);
+        f << "[Audio] listo\n";
+        f << "[escena] escena cargada\n";
+        f << "[script] compilado ok\n";
+        f << "[escena] escena guardada\n";
+    }
+    const json r = estructurado(s, "logs_tail", {{"lineas", 10}, {"modulo", "escena"}});
+    VERIFICAR(r["existe"].get<bool>());
+    VERIFICAR_IGUAL(r["total"].get<int>(), 2);
+    fs::remove(logFile);
+}

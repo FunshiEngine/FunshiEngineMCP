@@ -141,8 +141,15 @@ PRUEBA(escena_objetos_crear_editar_y_mover) {
                                                              {"objetos", {{{"nombre", "Bien"}}, {{"nombre", "Mal"}, {"padreId", 999}}}}}),
                        "No se guardo nada"));
     VERIFICAR_IGUAL(estructurado(s, "scene_read", {{"proyecto", "Escena2"}, {"nombre", "Bien"}})["total"].get<int>(), 0);
-    // Nombre de 25 bytes: el motor guarda hasta 24.
-    textoError(s, "scene_object_create", {{"proyecto", "Escena2"}, {"objetos", {{{"nombre", std::string(25, 'a')}}}}});
+    // Nombres largos (>24 bytes) persisten via FOB2+NAM1; 256 bytes excede el limite.
+    const std::string nombreLargo = "btn_opc_musica_partida_acento";
+    const json creadoLargo = estructurado(
+        s, "scene_object_create", {{"proyecto", "Escena2"}, {"objetos", {{{"nombre", nombreLargo}}}}});
+    const int idLargo = creadoLargo["ids"][0].get<int>();
+    VERIFICAR_IGUAL(estructurado(s, "scene_object_get", {{"proyecto", "Escena2"}, {"id", idLargo}})["objeto"]["name"]
+                        .get<std::string>(),
+                    nombreLargo);
+    textoError(s, "scene_object_create", {{"proyecto", "Escena2"}, {"objetos", {{{"nombre", std::string(256, 'a')}}}}});
 }
 
 PRUEBA(escena_componentes_y_rutas) {
@@ -248,4 +255,79 @@ PRUEBA(escena_solo_lectura_y_recurso) {
     preparar(s, "Escena6");
     json r = pruebas::moderna(s, "resources/read", {{"uri", "funshi://proyecto/Escena6/escena"}})["result"];
     VERIFICAR_IGUAL(json::parse(r["contents"][0]["text"].get<std::string>())["total"].get<int>(), 1);
+}
+
+PRUEBA(multiescena_canvas_y_validacion) {
+    Servidor s;
+    preparar(s, "MultiPong");
+
+    const json l0 = estructurado(s, "scenes_list", {{"proyecto", "MultiPong"}});
+    VERIFICAR_IGUAL(l0["total"].get<int>(), 1);
+
+    const json cMenu = estructurado(s, "scenes_create", {{"proyecto", "MultiPong"}, {"nombre", "Menu"}});
+    const std::string menuId = cMenu["escena"]["id"].get<std::string>();
+    const json cJuego =
+        estructurado(s, "scenes_create", {{"proyecto", "MultiPong"}, {"nombre", "Juego"}, {"esInicial", true}});
+    VERIFICAR_IGUAL(cJuego["inicial"].get<std::string>(), cJuego["escena"]["id"].get<std::string>());
+
+    const json ren = estructurado(s, "scenes_rename",
+                                  {{"proyecto", "MultiPong"}, {"escena", menuId}, {"nuevoNombre", "MenuPrincipal"}});
+    VERIFICAR_IGUAL(ren["escena"]["nombre"].get<std::string>(), std::string("MenuPrincipal"));
+    estructurado(s, "scenes_set_initial", {{"proyecto", "MultiPong"}, {"escena", "MenuPrincipal"}});
+
+    // Crear objeto solo en la escena Juego.
+    estructurado(s, "scene_object_create",
+                 {{"proyecto", "MultiPong"}, {"escena", "Juego"}, {"objetos", {{{"nombre", "Pelota"}}}}});
+    VERIFICAR_IGUAL(estructurado(s, "scene_read", {{"proyecto", "MultiPong"}, {"escena", "Juego"}})["total"].get<int>(),
+                    2);
+    VERIFICAR_IGUAL(estructurado(s, "scene_read", {{"proyecto", "MultiPong"}})["total"].get<int>(), 1);
+
+    // Canvas UI sobre la escena MenuPrincipal.
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "MultiPong"},
+                  {"escena", "MenuPrincipal"},
+                  {"tipo", "canvas"},
+                  {"nombre", "CanvasMenu"},
+                  {"referencia", {1280, 720}}});
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "MultiPong"},
+                  {"escena", "MenuPrincipal"},
+                  {"tipo", "button"},
+                  {"nombre", "btn_jugar_2p_modo_local_menu"},
+                  {"texto", "Jugar 2P"},
+                  {"posicion", {0, 40}},
+                  {"tamano", {260, 64}}});
+    estructurado(s, "scene_canvas_element_set",
+                 {{"proyecto", "MultiPong"},
+                  {"escena", "MenuPrincipal"},
+                  {"nombre", "btn_jugar_2p_modo_local_menu"},
+                  {"interactivo", true},
+                  {"posicion", {16, 48}}});
+    const json tree = estructurado(s, "scene_canvas_tree", {{"proyecto", "MultiPong"}, {"escena", "MenuPrincipal"}});
+    VERIFICAR_IGUAL(tree["total"].get<int>(), 1);
+    VERIFICAR_IGUAL(tree["canvases"][0]["hijos"].size(), static_cast<std::size_t>(1));
+    VERIFICAR_IGUAL(tree["canvases"][0]["hijos"][0]["nombre"].get<std::string>(),
+                    std::string("btn_jugar_2p_modo_local_menu"));
+
+    // scenes_validate limpio y con errores detectables.
+    const json vOk = estructurado(s, "scenes_validate", {{"proyecto", "MultiPong"}});
+    VERIFICAR(vOk["valido"].get<bool>());
+    VERIFICAR_IGUAL(vOk["escenasRevisadas"].get<int>(), 3);
+
+    const fs::path mem = memoria(s, "MultiPong");
+    {
+        std::ofstream h(mem / "Binarios" / "Scene" / "ObjectN999.db", std::ios::binary);
+        h << "orphan";
+    }
+    {
+        std::ofstream cfg(mem / "ConfiguracionProyecto.json");
+        cfg << R"({"version":3,"camaraActivaId":777})";
+    }
+    const json vErr = estructurado(s, "scenes_validate", {{"proyecto", "MultiPong"}});
+    VERIFICAR(!vErr["valido"].get<bool>());
+    VERIFICAR(vErr["errores"].get<int>() >= 1);
+    VERIFICAR(vErr["avisos"].get<int>() >= 1);
+
+    const json del = estructurado(s, "scenes_delete", {{"proyecto", "MultiPong"}, {"escena", "Juego"}});
+    VERIFICAR(del["eliminada"].get<bool>());
 }
