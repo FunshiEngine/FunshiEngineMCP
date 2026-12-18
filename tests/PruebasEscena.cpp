@@ -331,3 +331,98 @@ PRUEBA(multiescena_canvas_y_validacion) {
     const json del = estructurado(s, "scenes_delete", {{"proyecto", "MultiPong"}, {"escena", "Juego"}});
     VERIFICAR(del["eliminada"].get<bool>());
 }
+
+PRUEBA(escenas_duplicar_ui_audit_y_audio_audit) {
+    Servidor s;
+    preparar(s, "AuditPong");
+
+    // M1: scenes_duplicate
+    estructurado(s, "scenes_create", {{"proyecto", "AuditPong"}, {"nombre", "Nivel1"}});
+    estructurado(s, "scene_object_create",
+                 {{"proyecto", "AuditPong"}, {"escena", "Nivel1"}, {"objetos", {{{"nombre", "Jugador"}}}}});
+    const json dup = estructurado(
+        s, "scenes_duplicate",
+        {{"proyecto", "AuditPong"}, {"escena", "Nivel1"}, {"nuevoNombre", "Nivel1Copia"}});
+    VERIFICAR(dup["duplicada"].get<bool>());
+    VERIFICAR_IGUAL(dup["escena"]["nombre"].get<std::string>(), std::string("Nivel1Copia"));
+    const json leidoCopia =
+        estructurado(s, "scene_read", {{"proyecto", "AuditPong"}, {"escena", "Nivel1Copia"}});
+    VERIFICAR_IGUAL(leidoCopia["total"].get<int>(), 2);
+
+    // M2: scene_ui_audit (overlap + out_of_bounds + missing_texture)
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "AuditPong"},
+                  {"tipo", "canvas"},
+                  {"nombre", "CanvasAudit"},
+                  {"referencia", {1280, 720}}});
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "AuditPong"},
+                  {"tipo", "button"},
+                  {"nombre", "btn_a"},
+                  {"anclaMin", {0.5, 0.5}},
+                  {"anclaMax", {0.5, 0.5}},
+                  {"pivote", {0.5, 0.5}},
+                  {"posicion", {0, 0}},
+                  {"tamano", {200, 60}}});
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "AuditPong"},
+                  {"tipo", "button"},
+                  {"nombre", "btn_b"},
+                  {"anclaMin", {0.5, 0.5}},
+                  {"anclaMax", {0.5, 0.5}},
+                  {"pivote", {0.5, 0.5}},
+                  {"posicion", {40, 0}},
+                  {"tamano", {200, 60}}});
+    estructurado(s, "scene_canvas_element_add",
+                 {{"proyecto", "AuditPong"},
+                  {"tipo", "panel"},
+                  {"nombre", "panel_fuera"},
+                  {"anclaMin", {1.0, 1.0}},
+                  {"anclaMax", {1.0, 1.0}},
+                  {"pivote", {0.0, 0.0}},
+                  {"posicion", {50, 50}},
+                  {"tamano", {100, 100}}});
+    const json uiAudit = estructurado(
+        s, "scene_ui_audit",
+        {{"proyecto", "AuditPong"}, {"resoluciones", {{1920, 1080}, {1280, 720}}}});
+    VERIFICAR(!uiAudit["valido"].get<bool>());
+    bool vioOverlap = false;
+    bool vioOob = false;
+    for (const auto& prob : uiAudit["problemas"]) {
+        if (prob["tipo"] == "overlap") vioOverlap = true;
+        if (prob["tipo"] == "out_of_bounds") vioOob = true;
+    }
+    VERIFICAR(vioOverlap && vioOob);
+
+    // M3: asset_audio_audit
+    estructurado(s, "asset_sound_create",
+                 {{"proyecto", "AuditPong"},
+                  {"ruta", "sonidos/ok.wav"},
+                  {"duracion", 0.25},
+                  {"volumen", 0.5}});
+    estructurado(s, "asset_sound_create",
+                 {{"proyecto", "AuditPong"},
+                  {"ruta", "sonidos/corto.wav"},
+                  {"duracion", 0.02},
+                  {"volumen", 1.0}});
+    const fs::path srcDir =
+        fs::u8path(estructurado(s, "project_info", {{"proyecto", "AuditPong"}})["rutaSrc"].get<std::string>());
+    {
+        std::ofstream badWav(srcDir / "sonidos" / "corrupto.wav", std::ios::binary);
+        badWav << "INVALID";
+        std::ofstream badOgg(srcDir / "sonidos" / "malo.ogg", std::ios::binary);
+        badOgg << "NOPE";
+    }
+    const json audAudit = estructurado(s, "asset_audio_audit",
+                                       {{"proyecto", "AuditPong"}, {"duracionMinima", 0.05}});
+    VERIFICAR(!audAudit["valido"].get<bool>());
+    VERIFICAR(audAudit["escaneados"].get<int>() >= 4);
+    bool vioInvWav = false, vioCorrupt = false, vioShort = false;
+    for (const auto& prob : audAudit["problemas"]) {
+        const std::string cod = prob["codigo"].get<std::string>();
+        if (cod == "invalid_wav") vioInvWav = true;
+        if (cod == "corrupt_audio") vioCorrupt = true;
+        if (cod == "too_short") vioShort = true;
+    }
+    VERIFICAR(vioInvWav && vioCorrupt && vioShort);
+}

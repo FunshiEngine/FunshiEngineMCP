@@ -19,11 +19,13 @@
 // Herramientas MCP multi-escena (Memory/Escenas.json), auditoria integral
 // (scenes_validate) y sistema Canvas UI (scene_canvas_*).
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 #include "Configuracion/ProjectPaths.h"
@@ -201,6 +203,87 @@ void recolectarCanvasesRaiz(const esc::NodoEscena& nodo, bool dentroCanvas,
     for (const auto& h : nodo.hijos) {
         recolectarCanvasesRaiz(h, dentroCanvas || esCanvas, salida);
     }
+}
+
+struct RectUiMcp {
+    float x = 0.0f;
+    float y = 0.0f;
+    float ancho = 0.0f;
+    float alto = 0.0f;
+};
+
+float finitoMcp(float v, float defecto) { return std::isfinite(v) ? v : defecto; }
+float fraccionMcp(float v) { return std::clamp(finitoMcp(v, 0.0f), 0.0f, 1.0f); }
+
+void resolverEjeUiMcp(float padreInicio, float padreLargo, float anclaMin, float anclaMax,
+                      float pivote, float posicion, float tamano, float escala,
+                      float* inicio, float* largo) {
+    const float minimo = fraccionMcp(anclaMin);
+    const float maximo = (std::max)(minimo, fraccionMcp(anclaMax));
+    const float piv = fraccionMcp(pivote);
+    const float tramo = padreLargo * (maximo - minimo);
+    *largo = (std::max)(0.0f, tramo + finitoMcp(tamano, 0.0f) * escala);
+    const float referencia = padreInicio + padreLargo * (minimo + (maximo - minimo) * piv);
+    *inicio = referencia + finitoMcp(posicion, 0.0f) * escala - piv * *largo;
+}
+
+RectUiMcp resolverRectTransformMcp(const esc::RectTransformUI& rt, const RectUiMcp& padre,
+                                   float escala) {
+    if (!std::isfinite(escala) || escala <= 0.0f) escala = 1.0f;
+    RectUiMcp r;
+    resolverEjeUiMcp(padre.x, padre.ancho, rt.anclaMin[0], rt.anclaMax[0], rt.pivote[0],
+                     rt.posicion[0], rt.tamano[0], escala, &r.x, &r.ancho);
+    resolverEjeUiMcp(padre.y, padre.alto, rt.anclaMin[1], rt.anclaMax[1], rt.pivote[1],
+                     rt.posicion[1], rt.tamano[1], escala, &r.y, &r.alto);
+    return r;
+}
+
+float factorEscalaCanvasMcp(const esc::Canvas& c, float anchoPantalla, float altoPantalla) {
+    if (c.modoEscalado == 0) {
+        return (std::isfinite(c.factorFijo) && c.factorFijo > 0.0f) ? c.factorFijo : 1.0f;
+    }
+    if (!(anchoPantalla > 0.0f) || !(altoPantalla > 0.0f) ||
+        !(c.referencia[0] > 0.0f) || !(c.referencia[1] > 0.0f)) {
+        return 1.0f;
+    }
+    const float m = fraccionMcp(c.mezcla);
+    const float logAncho = std::log(anchoPantalla / c.referencia[0]);
+    const float logAlto = std::log(altoPantalla / c.referencia[1]);
+    const float f = std::exp(logAncho + (logAlto - logAncho) * m);
+    return (std::isfinite(f) && f > 0.0f) ? f : 1.0f;
+}
+
+struct ElemAuditMcp {
+    std::int32_t canvasId = 0;
+    std::string canvasNombre;
+    const esc::NodoEscena* nodo = nullptr;
+    std::vector<std::int32_t> ancestros;
+    RectUiMcp rect;
+};
+
+void recorrerCanvasAuditMcp(const esc::NodoEscena& nodo, std::int32_t canvasId,
+                            const std::string& canvasNombre, const RectUiMcp& rectPadre,
+                            float escala, bool soloVisibles,
+                            std::vector<std::int32_t>& cadenaAncestros,
+                            std::vector<ElemAuditMcp>& salida) {
+    if (!nodo.cargado()) return;
+    if (soloVisibles && !nodo.objeto.activo) return;
+    RectUiMcp rectActual = rectPadre;
+    if (const auto* rt = nodo.objeto.datos<esc::RectTransformUI>()) {
+        rectActual = resolverRectTransformMcp(*rt, rectPadre, escala);
+        salida.push_back({canvasId, canvasNombre, &nodo, cadenaAncestros, rectActual});
+    }
+    cadenaAncestros.push_back(nodo.objeto.id);
+    for (const auto& h : nodo.hijos) {
+        recorrerCanvasAuditMcp(h, canvasId, canvasNombre, rectActual, escala, soloVisibles,
+                               cadenaAncestros, salida);
+    }
+    cadenaAncestros.pop_back();
+}
+
+bool tieneAncestroMcp(const ElemAuditMcp& posibleDescendiente, std::int32_t posibleAncestroId) {
+    return std::find(posibleDescendiente.ancestros.begin(), posibleDescendiente.ancestros.end(),
+                     posibleAncestroId) != posibleDescendiente.ancestros.end();
 }
 
 void aplicarPropiedadesCanvasObj(const Proyecto& p, esc::Objeto& obj, const json& a) {
@@ -892,6 +975,288 @@ void registrarEscenasGestionYCanvas(Catalogo& cat) {
                 {{"proyecto", p.nombre},
                  {"escenaId", idEsc},
                  {"elemento", serializarNodoCanvas(*nodo, dirSrcDe(p))}},
+                {}};
+        },
+    });
+
+    cat.agregar({
+        "scenes_duplicate",
+        "Duplicar una escena del proyecto",
+        "Crea una copia completa de una escena existente en Memory/Escenas.json copiando su "
+        "BBDDObjetos.txt, todos sus ObjectN*.db y su SceneAssets.json.",
+        esquemaObjeto(
+            {{"proyecto", propiedadProyecto()},
+             {"escena", {{"type", "string"}, {"minLength", 1}, {"description", "Id o nombre de la escena origen."}}},
+             {"nuevoNombre", {{"type", "string"}, {"minLength", 1}, {"description", "Nombre unico para la escena duplicada."}}},
+             {"esInicial", {{"type", "boolean"}, {"description", "Marcar la copia como escena inicial (false por defecto)."}}}},
+            {"proyecto", "escena", "nuevoNombre"}),
+        esquemaSalida({{"proyecto", {{"type", "string"}}},
+                       {"duplicada", {{"type", "boolean"}}},
+                       {"origenId", {{"type", "string"}}},
+                       {"origenNombre", {{"type", "string"}}},
+                       {"archivosCopiados", {{"type", "integer"}}},
+                       {"inicial", {{"type", "string"}}},
+                       {"escena", {{"type", "object"}}}},
+                      {"proyecto", "duplicada", "origenId", "origenNombre", "archivosCopiados",
+                       "inicial", "escena"}),
+        false, false, false,
+        [](const json& a) {
+            const Proyecto p = requerirProyecto(a["proyecto"].get<std::string>());
+            verificarEditorLibre(p);
+            auto indice = cargarIndice(p);
+            const auto origen = requerirEntrada(indice, a["escena"].get<std::string>());
+
+            esc::escenas::Entrada nueva;
+            std::string err;
+            if (!esc::escenas::crear(indice, a["nuevoNombre"].get<std::string>(), nueva, err)) {
+                throw ErrorHerramienta(err);
+            }
+            if (a.value("esInicial", false)) esc::escenas::marcarInicial(indice, nueva.id, err);
+
+            const esc::RutasEscena rutasOrigen =
+                esc::RutasEscena::desdePrefijo(dirMemoryDe(p), origen.prefijo);
+            const esc::RutasEscena rutasDest =
+                esc::RutasEscena::desdePrefijo(dirMemoryDe(p), nueva.prefijo);
+
+            std::error_code ec;
+            const fs::path dirDest = fs::u8path(rutasDest.directorioObjetos());
+            fs::create_directories(dirDest.parent_path(), ec);
+            fs::create_directories(dirDest, ec);
+            if (ec) {
+                throw ErrorHerramienta("No se pudo crear la carpeta de la escena duplicada: " +
+                                       ec.message());
+            }
+
+            int copiados = 0;
+            auto copiarSiExiste = [&](const fs::path& src, const fs::path& dst) {
+                std::error_code ecLocal;
+                if (!fs::is_regular_file(src, ecLocal) || ecLocal) return;
+                fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ecLocal);
+                if (ecLocal) {
+                    throw ErrorHerramienta("No se pudo copiar " + rutas::aUtf8(src) + ": " +
+                                           ecLocal.message());
+                }
+                ++copiados;
+            };
+
+            copiarSiExiste(fs::u8path(rutasOrigen.indice()), fs::u8path(rutasDest.indice()));
+            copiarSiExiste(fs::u8path(rutasOrigen.manifiesto()), fs::u8path(rutasDest.manifiesto()));
+
+            const fs::path dirOrigen = fs::u8path(rutasOrigen.directorioObjetos());
+            if (fs::is_directory(dirOrigen, ec) && !ec) {
+                for (const auto& entry : fs::recursive_directory_iterator(dirOrigen, ec)) {
+                    if (ec) break;
+                    const fs::path rel = fs::relative(entry.path(), dirOrigen, ec);
+                    if (ec) break;
+                    const fs::path dst = dirDest / rel;
+                    if (entry.is_directory(ec)) {
+                        fs::create_directories(dst, ec);
+                    } else if (entry.is_regular_file(ec)) {
+                        fs::create_directories(dst.parent_path(), ec);
+                        fs::copy_file(entry.path(), dst, fs::copy_options::overwrite_existing, ec);
+                        if (ec) {
+                            throw ErrorHerramienta("No se pudo copiar " + rutas::aUtf8(entry.path()) +
+                                                   ": " + ec.message());
+                        }
+                        ++copiados;
+                    }
+                }
+            }
+
+            guardarIndice(p, indice);
+
+            if (!fs::is_regular_file(fs::u8path(rutasDest.indice()), ec) ||
+                !fs::is_regular_file(fs::u8path(rutasDest.objeto(0)), ec)) {
+                esc::Escena escena = esc::Escena::nueva({dirSrcDe(p)});
+                const auto st = escena.guardar(rutasDest);
+                if (!st) throw ErrorHerramienta("No se pudo inicializar la copia: " + st.error());
+            }
+
+            return ResultadoHerramienta{
+                {{"proyecto", p.nombre},
+                 {"duplicada", true},
+                 {"origenId", origen.id},
+                 {"origenNombre", origen.nombre},
+                 {"archivosCopiados", copiados},
+                 {"inicial", indice.inicial},
+                 {"escena", entradaEscenaJson(p, nueva, indice.inicial)}},
+                {}};
+        },
+    });
+
+    cat.agregar({
+        "scene_ui_audit",
+        "Auditar layout visual de Canvas UI",
+        "Resuelve los rectangulos de Canvas y RectTransformUI para multiples resoluciones "
+        "(por defecto 1920x1080 y 1280x720) y reporta elementos fuera de pantalla (out_of_bounds), "
+        "solapamientos entre BotonUI/TextoUI (overlap) y texturas faltantes en ImagenUI "
+        "(missing_texture). No modifica nada.",
+        esquemaObjeto(
+            {{"proyecto", propiedadProyecto()},
+             {"escena", propiedadEscenaOpcional()},
+             {"resoluciones",
+              {{"type", "array"},
+               {"items", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}}, {"minItems", 2}, {"maxItems", 2}}},
+               {"description", "Lista de resoluciones [ancho, alto]. Por defecto [[1920,1080],[1280,720]]."}}},
+             {"soloVisibles", {{"type", "boolean"}, {"description", "Evaluar solo Canvas y elementos activos (true por defecto)."}}}},
+            {"proyecto"}),
+        esquemaSalida({{"proyecto", {{"type", "string"}}},
+                       {"escenaId", {{"type", "string"}}},
+                       {"valido", {{"type", "boolean"}}},
+                       {"canvases", {{"type", "integer"}}},
+                       {"errores", {{"type", "integer"}}},
+                       {"avisos", {{"type", "integer"}}},
+                       {"problemas", {{"type", "array"}, {"items", {{"type", "object"}}}}}},
+                      {"proyecto", "escenaId", "valido", "canvases", "errores", "avisos",
+                       "problemas"}),
+        true, false, true,
+        [](const json& a) {
+            const Proyecto p = requerirProyecto(a["proyecto"].get<std::string>());
+            std::string idEsc, nomEsc;
+            const auto rutas = rutasEscenaObjetivo(p, a.value("escena", std::string()), idEsc, nomEsc);
+            auto res = esc::Escena::cargar(rutas, {dirSrcDe(p)});
+            if (!res) throw ErrorHerramienta(res.error());
+            const esc::Escena& escena = res.valor();
+
+            std::vector<std::pair<int, int>> resoluciones;
+            if (a.contains("resoluciones") && a["resoluciones"].is_array()) {
+                for (const auto& r : a["resoluciones"]) {
+                    if (r.is_array() && r.size() == 2 &&
+                        r[0].is_number_integer() && r[1].is_number_integer()) {
+                        const int rw = r[0].get<int>();
+                        const int rh = r[1].get<int>();
+                        if (rw > 0 && rh > 0) resoluciones.emplace_back(rw, rh);
+                    }
+                }
+            }
+            if (resoluciones.empty()) resoluciones = {{1920, 1080}, {1280, 720}};
+            const bool soloVisibles = a.value("soloVisibles", true);
+
+            std::vector<const esc::NodoEscena*> canvases;
+            if (const auto* raiz = escena.raiz()) recolectarCanvasesRaiz(*raiz, false, canvases);
+
+            json problemas = json::array();
+            std::unordered_set<std::int32_t> texturasReportadas;
+            int errores = 0;
+            int avisos = 0;
+
+            auto emitir = [&](json item) {
+                if (item.value("severidad", std::string("warning")) == "error") ++errores;
+                else ++avisos;
+                problemas.push_back(std::move(item));
+            };
+
+            for (const auto& [rw, rh] : resoluciones) {
+                const float fW = static_cast<float>(rw);
+                const float fH = static_cast<float>(rh);
+                const RectUiMcp rectPantalla{0.0f, 0.0f, fW, fH};
+
+                struct ElemColision {
+                    ElemAuditMcp base;
+                    std::string tipo;
+                };
+                std::vector<ElemColision> interactivos;
+
+                for (const esc::NodoEscena* cNodo : canvases) {
+                    if (!cNodo || !cNodo->cargado()) continue;
+                    if (soloVisibles && !cNodo->objeto.activo) continue;
+                    const auto* cDatos = cNodo->objeto.datos<esc::Canvas>();
+                    if (!cDatos) continue;
+                    const float escala = factorEscalaCanvasMcp(*cDatos, fW, fH);
+                    std::vector<ElemAuditMcp> elems;
+                    std::vector<std::int32_t> ancestros{cNodo->objeto.id};
+                    for (const auto& hijo : cNodo->hijos) {
+                        recorrerCanvasAuditMcp(hijo, cNodo->objeto.id, cNodo->objeto.nombre(),
+                                               rectPantalla, escala, soloVisibles, ancestros, elems);
+                    }
+
+                    for (const auto& el : elems) {
+                        const esc::Objeto& obj = el.nodo->objeto;
+                        const bool esBoton = obj.datos<esc::BotonUI>() != nullptr;
+                        const bool esTexto = obj.datos<esc::TextoUI>() != nullptr;
+                        const auto* img = obj.datos<esc::ImagenUI>();
+                        const bool esImagen = img != nullptr;
+                        const bool esPanel = obj.datos<esc::PanelUI>() != nullptr;
+                        if (!esBoton && !esTexto && !esImagen && !esPanel) continue;
+
+                        const RectUiMcp& r = el.rect;
+                        if (r.x < -0.5f || r.y < -0.5f || r.x + r.ancho > fW + 0.5f ||
+                            r.y + r.alto > fH + 0.5f) {
+                            emitir({
+                                {"tipo", "out_of_bounds"},
+                                {"severidad", "warning"},
+                                {"resolucion", {rw, rh}},
+                                {"canvasId", el.canvasId},
+                                {"objetoId", obj.id},
+                                {"nombre", obj.nombre()},
+                                {"rect", {r.x, r.y, r.ancho, r.alto}},
+                            });
+                        }
+
+                        if (esImagen && !img->rutaTextura.empty() &&
+                            texturasReportadas.count(obj.id) == 0) {
+                            if (!existeAsset(p, img->rutaTextura)) {
+                                texturasReportadas.insert(obj.id);
+                                emitir({
+                                    {"tipo", "missing_texture"},
+                                    {"severidad", "error"},
+                                    {"canvasId", el.canvasId},
+                                    {"objetoId", obj.id},
+                                    {"nombre", obj.nombre()},
+                                    {"textura", img->rutaTextura},
+                                });
+                            }
+                        }
+
+                        if ((esBoton || esTexto) && r.ancho > 0.5f && r.alto > 0.5f) {
+                            interactivos.push_back({el, esBoton ? "button" : "text"});
+                        }
+                    }
+                }
+
+                for (std::size_t i = 0; i < interactivos.size(); ++i) {
+                    for (std::size_t j = i + 1; j < interactivos.size(); ++j) {
+                        const auto& aEl = interactivos[i];
+                        const auto& bEl = interactivos[j];
+                        const std::int32_t idA = aEl.base.nodo->objeto.id;
+                        const std::int32_t idB = bEl.base.nodo->objeto.id;
+                        if (idA == idB) continue;
+                        if (tieneAncestroMcp(aEl.base, idB) || tieneAncestroMcp(bEl.base, idA)) {
+                            continue;
+                        }
+                        const RectUiMcp& ra = aEl.base.rect;
+                        const RectUiMcp& rb = bEl.base.rect;
+                        const float ox = (std::min)(ra.x + ra.ancho, rb.x + rb.ancho) -
+                                         (std::max)(ra.x, rb.x);
+                        const float oy = (std::min)(ra.y + ra.alto, rb.y + rb.alto) -
+                                         (std::max)(ra.y, rb.y);
+                        if (ox > 0.5f && oy > 0.5f) {
+                            emitir({
+                                {"tipo", "overlap"},
+                                {"severidad", "warning"},
+                                {"resolucion", {rw, rh}},
+                                {"objetoIdA", idA},
+                                {"nombreA", aEl.base.nodo->objeto.nombre()},
+                                {"claseA", aEl.tipo},
+                                {"objetoIdB", idB},
+                                {"nombreB", bEl.base.nodo->objeto.nombre()},
+                                {"claseB", bEl.tipo},
+                                {"solapamientoAncho", ox},
+                                {"solapamientoAlto", oy},
+                            });
+                        }
+                    }
+                }
+            }
+
+            return ResultadoHerramienta{
+                {{"proyecto", p.nombre},
+                 {"escenaId", idEsc},
+                 {"valido", problemas.empty()},
+                 {"canvases", canvases.size()},
+                 {"errores", errores},
+                 {"avisos", avisos},
+                 {"problemas", std::move(problemas)}},
                 {}};
         },
     });

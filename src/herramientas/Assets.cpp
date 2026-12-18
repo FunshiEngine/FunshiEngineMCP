@@ -3,10 +3,13 @@
 // src<Nombre> y el editor lo ve como cualquier otro asset del proyecto.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <system_error>
+#include <vector>
 
 #include "funshi_assets/FunshiAssets.h"
 #include "herramientas/Comun.h"
@@ -127,6 +130,157 @@ json describirObj(const fs::path& ruta) {
                      {"tamano", {maximo[0] - minimo[0], maximo[1] - minimo[1], maximo[2] - minimo[2]}}};
     }
     return d;
+}
+
+struct InfoWavMcp {
+    std::string formato;
+    std::uint16_t canales = 0;
+    std::uint32_t sampleRate = 0;
+    std::uint16_t bitsPorMuestra = 0;
+    std::size_t frames = 0;
+    double duracion = 0.0;
+    double pico = 0.0;
+    double picoDbfs = -120.0;
+    double rmsDbfs = -120.0;
+    bool clipping = false;
+    std::size_t bytes = 0;
+};
+
+bool analizarWavMcp(const std::vector<std::uint8_t>& bytes, InfoWavMcp& out, std::string& error) {
+    out = {};
+    out.bytes = bytes.size();
+    auto u16 = [&](std::size_t off) -> std::uint16_t {
+        return static_cast<std::uint16_t>(bytes[off]) |
+               static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes[off + 1]) << 8);
+    };
+    auto u32 = [&](std::size_t off) -> std::uint32_t {
+        return static_cast<std::uint32_t>(bytes[off]) |
+               (static_cast<std::uint32_t>(bytes[off + 1]) << 8) |
+               (static_cast<std::uint32_t>(bytes[off + 2]) << 16) |
+               (static_cast<std::uint32_t>(bytes[off + 3]) << 24);
+    };
+    if (bytes.size() < 44 || std::memcmp(bytes.data(), "RIFF", 4) != 0 ||
+        std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
+        error = "Cabecera RIFF/WAVE ausente o invalida";
+        return false;
+    }
+    bool tieneFmt = false;
+    bool tieneData = false;
+    std::uint16_t audioFormat = 0;
+    std::size_t dataOffset = 0;
+    std::size_t dataSize = 0;
+    std::size_t pos = 12;
+    while (pos + 8 <= bytes.size()) {
+        const std::uint32_t chunkSize = u32(pos + 4);
+        const std::size_t body = pos + 8;
+        if (std::memcmp(bytes.data() + pos, "fmt ", 4) == 0 && body + 16 <= bytes.size()) {
+            audioFormat = u16(body);
+            out.canales = u16(body + 2);
+            out.sampleRate = u32(body + 4);
+            out.bitsPorMuestra = u16(body + 14);
+            tieneFmt = true;
+        } else if (std::memcmp(bytes.data() + pos, "data", 4) == 0) {
+            dataOffset = body;
+            dataSize = (std::min)(static_cast<std::size_t>(chunkSize), bytes.size() - body);
+            tieneData = true;
+        }
+        const std::size_t salto = static_cast<std::size_t>(chunkSize) + (chunkSize & 1u);
+        if (salto > bytes.size() - body) break;
+        pos = body + salto;
+    }
+    if (!tieneFmt || !tieneData || out.canales == 0 || out.sampleRate == 0 ||
+        out.bitsPorMuestra == 0) {
+        error = "Cabecera WAV incompleta o invalida";
+        return false;
+    }
+
+    const std::size_t bytesPorMuestra = out.bitsPorMuestra / 8;
+    const std::size_t bytesPorFrame = bytesPorMuestra * out.canales;
+    out.frames = (bytesPorFrame > 0) ? (dataSize / bytesPorFrame) : 0;
+    out.duracion = static_cast<double>(out.frames) / static_cast<double>(out.sampleRate);
+
+    double sumaCuadrados = 0.0;
+    std::size_t muestras = 0;
+    if ((audioFormat == 1 && (out.bitsPorMuestra == 8 || out.bitsPorMuestra == 16 ||
+                              out.bitsPorMuestra == 24 || out.bitsPorMuestra == 32)) ||
+        (audioFormat == 3 && out.bitsPorMuestra == 32)) {
+        const std::size_t total = (bytesPorMuestra > 0) ? (dataSize / bytesPorMuestra) : 0;
+        for (std::size_t i = 0; i < total; ++i) {
+            const std::size_t off = dataOffset + i * bytesPorMuestra;
+            if (off + bytesPorMuestra > bytes.size()) break;
+            double v = 0.0;
+            if (audioFormat == 3 && out.bitsPorMuestra == 32) {
+                float f = 0.0f;
+                std::memcpy(&f, bytes.data() + off, 4);
+                v = static_cast<double>(f);
+            } else if (out.bitsPorMuestra == 8) {
+                v = (static_cast<int>(bytes[off]) - 128) / 128.0;
+            } else if (out.bitsPorMuestra == 16) {
+                v = static_cast<double>(static_cast<std::int16_t>(u16(off))) / 32768.0;
+            } else if (out.bitsPorMuestra == 24) {
+                std::int32_t s = static_cast<std::int32_t>(bytes[off]) |
+                                 (static_cast<std::int32_t>(bytes[off + 1]) << 8) |
+                                 (static_cast<std::int32_t>(bytes[off + 2]) << 16);
+                if (s & 0x800000) s |= ~0xFFFFFF;
+                v = static_cast<double>(s) / 8388608.0;
+            } else if (out.bitsPorMuestra == 32) {
+                v = static_cast<double>(static_cast<std::int32_t>(u32(off))) / 2147483648.0;
+            }
+            const double av = std::fabs(v);
+            if (av > out.pico) out.pico = av;
+            if (av >= 0.999) out.clipping = true;
+            sumaCuadrados += v * v;
+            ++muestras;
+        }
+    }
+    const double rms = (muestras > 0) ? std::sqrt(sumaCuadrados / static_cast<double>(muestras)) : 0.0;
+    out.picoDbfs = (out.pico > 1e-9) ? (20.0 * std::log10(out.pico)) : -120.0;
+    out.rmsDbfs = (rms > 1e-9) ? (20.0 * std::log10(rms)) : -120.0;
+    out.formato = (audioFormat == 3) ? "IEEE_FLOAT" : (audioFormat == 1 ? "PCM" : "OTHER");
+    return true;
+}
+
+bool validarCabeceraAudioComprimido(const std::string& ext, const std::vector<std::uint8_t>& bytes,
+                                    std::string& formatoOut, std::uint32_t& sampleRateOut,
+                                    std::uint16_t& canalesOut) {
+    sampleRateOut = 0;
+    canalesOut = 0;
+    if (bytes.size() < 4) return false;
+    if (ext == ".ogg") {
+        formatoOut = "OGG";
+        if (std::memcmp(bytes.data(), "OggS", 4) != 0) return false;
+        for (std::size_t i = 0;
+             i + 16 < (std::min)(bytes.size(), static_cast<std::size_t>(128)); ++i) {
+            if (bytes[i] == 1 && std::memcmp(bytes.data() + i + 1, "vorbis", 6) == 0 &&
+                i + 16 <= bytes.size()) {
+                canalesOut = bytes[i + 11];
+                sampleRateOut = static_cast<std::uint32_t>(bytes[i + 12]) |
+                                (static_cast<std::uint32_t>(bytes[i + 13]) << 8) |
+                                (static_cast<std::uint32_t>(bytes[i + 14]) << 16) |
+                                (static_cast<std::uint32_t>(bytes[i + 15]) << 24);
+                break;
+            }
+        }
+        return true;
+    }
+    if (ext == ".flac") {
+        formatoOut = "FLAC";
+        if (std::memcmp(bytes.data(), "fLaC", 4) != 0) return false;
+        if (bytes.size() >= 26 && (bytes[4] & 0x7Fu) == 0) {
+            const std::uint32_t packed = (static_cast<std::uint32_t>(bytes[18]) << 16) |
+                                         (static_cast<std::uint32_t>(bytes[19]) << 8) |
+                                         static_cast<std::uint32_t>(bytes[20]);
+            sampleRateOut = (packed >> 4) & 0xFFFFFu;
+            canalesOut = static_cast<std::uint16_t>(((packed >> 1) & 0x7u) + 1u);
+        }
+        return true;
+    }
+    if (ext == ".mp3") {
+        formatoOut = "MP3";
+        if (std::memcmp(bytes.data(), "ID3", 3) == 0) return true;
+        return bytes[0] == 0xFF && (bytes[1] & 0xE0u) == 0xE0u;
+    }
+    return false;
 }
 
 }  // namespace
@@ -433,6 +587,160 @@ void registrarAssets(Catalogo& c) {
                                          {"bytes", fs::file_size(ruta, ec)},
                                          {"detalle", std::move(detalle)}},
                                         {}};
+        },
+    });
+
+    c.agregar({
+        "asset_audio_audit",
+        "Auditar audios del proyecto",
+        "Escanea en lote todos los archivos de audio (.wav, .ogg, .mp3, .flac) en src<Nombre>/ "
+        "(o una subcarpeta opcional), calculando duracion, sample rate, canales, pico dBFS, RMS "
+        "dBFS y clipping en WAV y validando cabeceras en formatos comprimidos. No modifica nada.",
+        esquemaObjeto(
+            {{"proyecto", propiedadProyecto()},
+             {"carpeta", {{"type", "string"}, {"description", "Subcarpeta opcional dentro de src<Nombre>."}}},
+             {"duracionMinima", {{"type", "number"}, {"minimum", 0}, {"description", "Duracion minima en segundos (0.05 por defecto)."}}},
+             {"picoMaximoDbfs", {{"type", "number"}, {"description", "Umbral superior de pico en dBFS (-0.1 por defecto)."}}},
+             {"silencioDbfs", {{"type", "number"}, {"description", "Umbral RMS en dBFS para audio casi mudo (-60 por defecto)."}}}},
+            {"proyecto"}),
+        esquemaSalida({{"proyecto", {{"type", "string"}}},
+                       {"escaneados", {{"type", "integer"}}},
+                       {"valido", {{"type", "boolean"}}},
+                       {"errores", {{"type", "integer"}}},
+                       {"avisos", {{"type", "integer"}}},
+                       {"archivos", {{"type", "array"}, {"items", {{"type", "object"}}}}},
+                       {"problemas", {{"type", "array"}, {"items", {{"type", "object"}}}}}},
+                      {"proyecto", "escaneados", "valido", "errores", "avisos", "archivos",
+                       "problemas"}),
+        true, false, true,
+        [](const json& a) {
+            const Proyecto p = requerirProyecto(a["proyecto"].get<std::string>());
+            const double minDur = a.value("duracionMinima", 0.05);
+            const double maxPico = a.value("picoMaximoDbfs", -0.1);
+            const double silencio = a.value("silencioDbfs", -60.0);
+
+            const fs::path srcDir = carpetaSrc(p);
+            fs::path raiz = srcDir;
+            if (a.contains("carpeta") && !a["carpeta"].get<std::string>().empty()) {
+                std::string err;
+                if (!rutas::resolverDentro(srcDir, a["carpeta"].get<std::string>(), raiz, err)) {
+                    throw ErrorHerramienta("carpeta invalida: " + err);
+                }
+            }
+
+            std::vector<fs::path> audios;
+            std::error_code ec;
+            if (fs::is_directory(raiz, ec) && !ec) {
+                for (const auto& entry : fs::recursive_directory_iterator(raiz, ec)) {
+                    if (ec) break;
+                    if (!entry.is_regular_file(ec)) continue;
+                    const std::string ext = texto::minusculas(entry.path().extension().string());
+                    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") {
+                        audios.push_back(entry.path());
+                    }
+                }
+            }
+            std::sort(audios.begin(), audios.end());
+
+            json archivos = json::array();
+            json problemas = json::array();
+            int errores = 0;
+            int avisos = 0;
+
+            auto emitir = [&](const std::string& sev, const std::string& cod,
+                              const std::string& rel, const std::string& msg) {
+                if (sev == "error") ++errores;
+                else ++avisos;
+                problemas.push_back({
+                    {"severidad", sev},
+                    {"codigo", cod},
+                    {"ruta", rel},
+                    {"mensaje", msg},
+                });
+            };
+
+            for (const fs::path& abs : audios) {
+                const std::string rel = rutas::relativa(srcDir, abs);
+                const std::string ext = texto::minusculas(abs.extension().string());
+                std::ifstream in(abs, std::ios::binary);
+                if (!in) {
+                    emitir("error", "read_failed", rel, "No se pudo abrir el archivo de audio");
+                    archivos.push_back({{"ruta", rel}, {"valido", false}, {"error", "read_failed"}});
+                    continue;
+                }
+                const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                                      std::istreambuf_iterator<char>());
+                if (ext == ".wav") {
+                    InfoWavMcp info;
+                    std::string errWav;
+                    if (!analizarWavMcp(bytes, info, errWav)) {
+                        emitir("error", "invalid_wav", rel, errWav);
+                        archivos.push_back({{"ruta", rel},
+                                            {"formato", "WAV"},
+                                            {"bytes", bytes.size()},
+                                            {"valido", false},
+                                            {"error", errWav}});
+                        continue;
+                    }
+                    json fileWarns = json::array();
+                    if (info.clipping || info.picoDbfs > maxPico) {
+                        emitir("warning", "clipping", rel,
+                               "El audio satura o supera picoMaximoDbfs");
+                        fileWarns.push_back("clipping");
+                    }
+                    if (info.duracion < minDur) {
+                        emitir("warning", "too_short", rel,
+                               "Duracion inferior a duracionMinima");
+                        fileWarns.push_back("too_short");
+                    }
+                    if (info.rmsDbfs <= silencio) {
+                        emitir("warning", "near_silent", rel,
+                               "Nivel RMS inferior a silencioDbfs");
+                        fileWarns.push_back("near_silent");
+                    }
+                    archivos.push_back({
+                        {"ruta", rel},
+                        {"formato", info.formato},
+                        {"canales", info.canales},
+                        {"sampleRate", info.sampleRate},
+                        {"bitsPorMuestra", info.bitsPorMuestra},
+                        {"duracionSegundos", info.duracion},
+                        {"picoDbfs", info.picoDbfs},
+                        {"rmsDbfs", info.rmsDbfs},
+                        {"clipping", info.clipping},
+                        {"bytes", info.bytes},
+                        {"valido", true},
+                        {"avisos", std::move(fileWarns)},
+                    });
+                } else {
+                    std::string fmt;
+                    std::uint32_t sr = 0;
+                    std::uint16_t ch = 0;
+                    const bool okHdr = validarCabeceraAudioComprimido(ext, bytes, fmt, sr, ch);
+                    if (!okHdr) {
+                        emitir("error", "corrupt_audio", rel,
+                               "Cabecera de audio comprimido invalida o archivo vacio");
+                    }
+                    json item = {{"ruta", rel},
+                                 {"formato", fmt},
+                                 {"bytes", bytes.size()},
+                                 {"cabeceraValida", okHdr},
+                                 {"valido", okHdr}};
+                    if (sr > 0) item["sampleRate"] = sr;
+                    if (ch > 0) item["canales"] = ch;
+                    archivos.push_back(std::move(item));
+                }
+            }
+
+            return ResultadoHerramienta{
+                {{"proyecto", p.nombre},
+                 {"escaneados", audios.size()},
+                 {"valido", errores == 0},
+                 {"errores", errores},
+                 {"avisos", avisos},
+                 {"archivos", std::move(archivos)},
+                 {"problemas", std::move(problemas)}},
+                {}};
         },
     });
 }
