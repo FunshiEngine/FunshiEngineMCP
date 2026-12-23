@@ -25,7 +25,7 @@ jobs:
           - nombre: Windows x64 (MSVC)
             os: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Para probar el envio de correos por SMTP (en Windows se compila sola).
       - name: Instalar libcurl
