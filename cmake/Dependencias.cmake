@@ -14,8 +14,8 @@
 
 include(FetchContent)
 
-set(FUNSHI_MCP_MOTOR_TAG "v0.6.37" CACHE STRING "Tag de FunshiEngineOpenGL")
-set(FUNSHI_MCP_MOTOR_VERSION "0.6.37" CACHE STRING
+set(FUNSHI_MCP_MOTOR_TAG "v0.6.38" CACHE STRING "Tag de FunshiEngineOpenGL")
+set(FUNSHI_MCP_MOTOR_VERSION "0.6.38" CACHE STRING
     "Version de motor que se anota en los .fnep que crea el MCP")
 set(FUNSHI_MCP_ASSETS_COMMIT "dd7acdee12e45f9a2a7409c515f1c23df66bd0a0" CACHE STRING
     "Commit de FunshiEngineAssets (el mismo que fija la CLI)")
@@ -96,7 +96,7 @@ endif()
 # --- FunshiEngineSceneSerialization ---------------------------------------------
 # Lee y escribe las escenas guardadas (Memory/Binarios/Scene) en el mismo formato
 # que el motor. Usa el nlohmann/json de FunshiEngineAssets.
-set(FUNSHI_MCP_ESCENA_TAG "v0.0.03" CACHE STRING "Tag de FunshiEngineSceneSerialization")
+set(FUNSHI_MCP_ESCENA_TAG "v0.0.05" CACHE STRING "Tag de FunshiEngineSceneSerialization")
 set(FUNSHI_ESCENA_SOURCE_DIR "" CACHE PATH
     "Raiz de un checkout local de FunshiEngineSceneSerialization (vacio: descargar)")
 if(FUNSHI_ASSETS_SOURCE_DIR)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(FunshiEngineMCP VERSION 1.2.02 LANGUAGES C CXX)
+project(FunshiEngineMCP VERSION 1.2.03 LANGUAGES C CXX)
 
 # C++17 como el resto del ecosistema (motor, CLI y Assets).
 set(CMAKE_CXX_STANDARD 17)
