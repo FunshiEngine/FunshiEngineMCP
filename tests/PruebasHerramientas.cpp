@@ -289,3 +289,76 @@ PRUEBA(logs_tail_filtra_por_modulo) {
     VERIFICAR_IGUAL(r["total"].get<int>(), 2);
     fs::remove(logFile);
 }
+
+PRUEBA(project_save_user_memory_y_solo_lectura) {
+    Servidor s;
+    crear(s, "JuegoGuardado");
+
+    // 1. Por defecto ambito = "user" (respeta FUNSHI_SAVE_DIR fijado en pruebas).
+    const json wUser = estructurado(
+        s, "project_save_set",
+        {{"proyecto", "JuegoGuardado"},
+         {"archivo", "progreso.json"},
+         {"contenido", {{"puntos", 420}, {"nivel", 3}}}});
+    VERIFICAR_IGUAL(wUser["ambito"].get<std::string>(), std::string("user"));
+    VERIFICAR(wUser["bytes"].get<int>() > 0);
+
+    const json gUser = estructurado(
+        s, "project_save_get",
+        {{"proyecto", "JuegoGuardado"}, {"archivo", "progreso.json"}});
+    VERIFICAR(gUser["existe"].get<bool>());
+    VERIFICAR_IGUAL(gUser["json"]["puntos"].get<int>(), 420);
+    VERIFICAR_IGUAL(gUser["ambito"].get<std::string>(), std::string("user"));
+
+    const json lUser = estructurado(s, "project_save_get", {{"proyecto", "JuegoGuardado"}});
+    VERIFICAR(lUser["existe"].get<bool>());
+    VERIFICAR_IGUAL(lUser["archivos"].size(), static_cast<std::size_t>(1));
+    VERIFICAR_IGUAL(lUser["archivos"][0].get<std::string>(), std::string("progreso.json"));
+
+    // 2. Ambito "memory" queda aislado en Memory/Saves y no ve archivos de "user".
+    const json gMemVacio = estructurado(
+        s, "project_save_get",
+        {{"proyecto", "JuegoGuardado"}, {"ambito", "memory"}, {"archivo", "progreso.json"}});
+    VERIFICAR(!gMemVacio["existe"].get<bool>());
+    VERIFICAR_IGUAL(gMemVacio["ambito"].get<std::string>(), std::string("memory"));
+
+    estructurado(s, "project_save_set",
+                 {{"proyecto", "JuegoGuardado"},
+                  {"ambito", "memory"},
+                  {"archivo", "legacy.txt"},
+                  {"contenido", "hola=1\n"}});
+    const json gMem = estructurado(
+        s, "project_save_get",
+        {{"proyecto", "JuegoGuardado"}, {"ambito", "memory"}, {"archivo", "legacy.txt"}});
+    VERIFICAR(gMem["existe"].get<bool>());
+    VERIFICAR_IGUAL(gMem["contenido"].get<std::string>(), std::string("hola=1\n"));
+    VERIFICAR(gMem["json"].is_null());
+
+    // 3. Path traversal rechazado.
+    textoError(s, "project_save_get",
+               {{"proyecto", "JuegoGuardado"}, {"archivo", "../escape.json"}});
+    textoError(s, "project_save_set",
+               {{"proyecto", "JuegoGuardado"}, {"archivo", "../escape.json"}, {"contenido", "x"}});
+
+    // 4. Clear idempotente.
+    const json c1 = estructurado(
+        s, "project_save_clear",
+        {{"proyecto", "JuegoGuardado"}, {"archivo", "progreso.json"}});
+    VERIFICAR_IGUAL(c1["eliminados"].get<int>(), 1);
+    const json c2 = estructurado(
+        s, "project_save_clear",
+        {{"proyecto", "JuegoGuardado"}, {"archivo", "progreso.json"}});
+    VERIFICAR_IGUAL(c2["eliminados"].get<int>(), 0);
+
+    // 5. En modo solo lectura solo project_save_get es visible.
+    Servidor lector(OpcionesServidor{true});
+    const json tools = pruebas::moderna(lector, "tools/list")["result"]["tools"];
+    bool vioGet = false, vioSet = false, vioClear = false;
+    for (const auto& t : tools) {
+        const std::string n = t["name"].get<std::string>();
+        if (n == "project_save_get") vioGet = true;
+        if (n == "project_save_set") vioSet = true;
+        if (n == "project_save_clear") vioClear = true;
+    }
+    VERIFICAR(vioGet && !vioSet && !vioClear);
+}

@@ -898,6 +898,176 @@ void registrarEscenas(Catalogo& cat) {
         },
     });
 
+    cat.agregar({
+        "scene_object_copy_to_scene",
+        "Copiar objeto entre escenas",
+        "Copia un objeto (y opcionalmente todo su subarbol de hijos y componentes) desde una escena a "
+        "otra escena del proyecto (o dentro de la misma escena). Permite renombrar la raiz copiada y "
+        "reemplazar en destino objetos existentes con el mismo nombre. Devuelve el mapa de ids.",
+        esquemaObjeto(
+            {{"proyecto", propiedadProyecto()},
+             {"escenaOrigen", propiedadEscenaOpcional()},
+             {"escenaDestino",
+              {{"type", "string"},
+               {"minLength", 1},
+               {"description", "Nombre o id de la escena destino en Memory/Escenas.json."}}},
+             {"id", propiedadId("ID del objeto origen (alternativo a 'nombre').")},
+             {"nombre",
+              {{"type", "string"},
+               {"minLength", 1},
+               {"description", "Nombre del objeto origen (alternativo a 'id')."}}},
+             {"incluirHijos",
+              {{"type", "boolean"},
+               {"description", "Copiar recursivamente todos los hijos del objeto (default true)."}}},
+             {"reemplazarPorNombre",
+              {{"type", "boolean"},
+               {"description", "Eliminar en destino los objetos no raiz con el mismo nombre antes de insertar (default false)."}}},
+             {"padreId", propiedadId("ID del objeto padre en la escena destino (default 0 = raiz).")},
+             {"nuevoNombre",
+              {{"type", "string"},
+               {"minLength", 1},
+               {"maxLength", kLargoMaximoNombre},
+               {"description", "Nombre opcional para la raiz copiada (1 a 255 bytes)."}}}},
+            {"proyecto", "escenaDestino"}),
+        esquemaSalida({{"proyecto", {{"type", "string"}}},
+                       {"escenaOrigen", {{"type", "string"}}},
+                       {"escenaDestino", {{"type", "string"}}},
+                       {"copiados", {{"type", "integer"}}},
+                       {"idRaizNueva", {{"type", "integer"}}},
+                       {"reemplazados", {{"type", "integer"}}},
+                       {"mapaIds", {{"type", "object"}}}},
+                      {"proyecto", "escenaOrigen", "escenaDestino", "copiados", "idRaizNueva", "reemplazados", "mapaIds"}),
+        false, false, false,
+        [](const json& a) {
+            if (!a.contains("id") && !a.contains("nombre")) {
+                throw ErrorHerramienta("Indica 'id' o 'nombre' del objeto origen a copiar");
+            }
+            const std::string proyecto = a["proyecto"].get<std::string>();
+            const CtxEscena cOrigen = contextoDe(proyecto, a.value("escenaOrigen", std::string()));
+            const CtxEscena cDestino = contextoDe(proyecto, a["escenaDestino"].get<std::string>());
+            std::lock_guard<std::mutex> l(mutexDe(cOrigen.proyecto.nombre));
+            verificarEditor(cDestino);
+
+            const bool mismaEscena = (cOrigen.escenaId == cDestino.escenaId);
+            esc::Escena escOrigen = cargarExistente(cOrigen);
+            std::optional<esc::Escena> escDestinoPropia;
+            if (!mismaEscena) {
+                escDestinoPropia = cargarExistente(cDestino);
+            }
+            esc::Escena& escDestino = mismaEscena ? escOrigen : *escDestinoPropia;
+
+            const esc::NodoEscena* origen = nullptr;
+            if (a.contains("id")) {
+                origen = escOrigen.buscar(a["id"].get<std::int32_t>());
+                if (!origen) {
+                    throw ErrorHerramienta("No existe un objeto con id " +
+                                           std::to_string(a["id"].get<std::int32_t>()) + " en la escena origen");
+                }
+            } else {
+                const std::string buscado = a["nombre"].get<std::string>();
+                std::function<const esc::NodoEscena*(const esc::NodoEscena&)> buscarNombre =
+                    [&](const esc::NodoEscena& n) -> const esc::NodoEscena* {
+                    if (n.objeto.id != 0 && n.cargado() && n.objeto.nombre() == buscado) return &n;
+                    for (const auto& h : n.hijos) {
+                        if (const auto* r = buscarNombre(h)) return r;
+                    }
+                    return nullptr;
+                };
+                if (const auto* r = escOrigen.raiz()) origen = buscarNombre(*r);
+                if (!origen) {
+                    throw ErrorHerramienta("No existe un objeto llamado '" + buscado + "' en la escena origen");
+                }
+            }
+
+            if (origen->objeto.id == 0) {
+                throw ErrorHerramienta("No se puede copiar el objeto raiz (id 0)");
+            }
+
+            const bool incluirHijos = a.value("incluirHijos", true);
+            std::function<void(const esc::NodoEscena&, bool)> verificarCargado =
+                [&](const esc::NodoEscena& n, bool recursivo) {
+                    if (!n.cargado()) {
+                        throw ErrorHerramienta("El objeto " + std::to_string(n.objeto.id) +
+                                               " del subarbol no se pudo cargar (" + n.errorCarga +
+                                               ") y no se puede copiar");
+                    }
+                    if (!recursivo) return;
+                    for (const auto& h : n.hijos) verificarCargado(h, true);
+                };
+            verificarCargado(*origen, incluirHijos);
+
+            esc::NodoEscena clon = *origen;
+            if (!incluirHijos) clon.hijos.clear();
+            if (a.contains("nuevoNombre")) {
+                clon.objeto.ponerNombre(validarNombre(a["nuevoNombre"].get<std::string>()));
+            }
+
+            std::vector<std::int32_t> idsViejos;
+            std::function<void(esc::NodoEscena&)> prepararIds = [&](esc::NodoEscena& n) {
+                idsViejos.push_back(n.objeto.id);
+                n.objeto.id = 0;
+                for (auto& h : n.hijos) prepararIds(h);
+            };
+            prepararIds(clon);
+
+            const std::int32_t padreId = a.value("padreId", std::int32_t{0});
+            requerirEditable(escDestino, padreId);
+
+            int reemplazados = 0;
+            if (a.value("reemplazarPorNombre", false)) {
+                const std::string nombreObjetivo = clon.objeto.nombre();
+                std::set<std::int32_t> protegidos;
+                for (std::int32_t cur = padreId; cur >= 0;) {
+                    protegidos.insert(cur);
+                    const esc::NodoEscena* p = escDestino.padreDe(cur);
+                    cur = p ? p->objeto.id : -1;
+                }
+                std::vector<std::int32_t> aQuitar;
+                std::function<void(const esc::NodoEscena&)> recolectar = [&](const esc::NodoEscena& n) {
+                    if (n.objeto.id != 0 && n.cargado() && n.objeto.nombre() == nombreObjetivo &&
+                        !protegidos.count(n.objeto.id)) {
+                        aQuitar.push_back(n.objeto.id);
+                        return;
+                    }
+                    for (const auto& h : n.hijos) recolectar(h);
+                };
+                if (const auto* r = escDestino.raiz()) recolectar(*r);
+                for (const std::int32_t idViejo : aQuitar) {
+                    if (escDestino.buscar(idViejo) != nullptr) {
+                        auto q = escDestino.quitar(idViejo);
+                        if (!q) throw ErrorHerramienta(q.error());
+                        ++reemplazados;
+                    }
+                }
+            }
+
+            auto insertado = escDestino.insertar(std::move(clon), padreId);
+            if (!insertado) throw ErrorHerramienta(insertado.error());
+
+            json mapaIds = json::object();
+            std::size_t idx = 0;
+            std::function<void(const esc::NodoEscena&)> mapear = [&](const esc::NodoEscena& n) {
+                if (idx < idsViejos.size()) {
+                    mapaIds[std::to_string(idsViejos[idx])] = n.objeto.id;
+                }
+                ++idx;
+                for (const auto& h : n.hijos) mapear(h);
+            };
+            mapear(*insertado.valor());
+
+            guardar(cDestino, escDestino);
+            return ResultadoHerramienta{
+                {{"proyecto", cOrigen.proyecto.nombre},
+                 {"escenaOrigen", cOrigen.escenaNombre},
+                 {"escenaDestino", cDestino.escenaNombre},
+                 {"copiados", static_cast<int>(idsViejos.size())},
+                 {"idRaizNueva", insertado.valor()->objeto.id},
+                 {"reemplazados", reemplazados},
+                 {"mapaIds", std::move(mapaIds)}},
+                {}};
+        },
+    });
+
     registrarEscenasGestionYCanvas(cat);
 }
 

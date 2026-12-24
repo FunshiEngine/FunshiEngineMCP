@@ -94,6 +94,7 @@ int main() {
     const fs::path tmp = pruebas::carpetaTemporal();
     funshi::mcp::entorno::fijar("FUNSHI_DATA_DIR", (tmp / "FunshiEngine-DATA").string());
     funshi::mcp::entorno::fijar("FUNSHI_HOME", (tmp / "home").string());
+    funshi::mcp::entorno::fijar("FUNSHI_SAVE_DIR", (tmp / "Saves").string());
 
     int fallidas = 0;
     for (const auto& c : pruebas::casos()) {

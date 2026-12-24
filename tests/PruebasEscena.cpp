@@ -426,3 +426,85 @@ PRUEBA(escenas_duplicar_ui_audit_y_audio_audit) {
     }
     VERIFICAR(vioInvWav && vioCorrupt && vioShort);
 }
+
+PRUEBA(escena_copiar_objeto_entre_escenas) {
+    Servidor s;
+    preparar(s, "CopiaEscenas");
+    estructurado(s, "scenes_create", {{"proyecto", "CopiaEscenas"}, {"nombre", "Menu"}});
+    estructurado(s, "scenes_create", {{"proyecto", "CopiaEscenas"}, {"nombre", "Partida"}});
+
+    // Subarbol en Menu: padre con nombre largo (>24 bytes FOB2) + hijo con Transform personalizado.
+    const std::string nombreLargo = "FondoMapaCompartido_Escenario_01";
+    const json creados = estructurado(
+        s, "scene_object_create",
+        {{"proyecto", "CopiaEscenas"},
+         {"escena", "Menu"},
+         {"objetos",
+          {{{"nombre", nombreLargo},
+            {"tag", "Escenario"},
+            {"transform", {{"position", {3.0, 4.0, 0.0}}}}},
+           {{"nombre", "BrilloIzq"},
+            {"padreIndice", 0},
+            {"transform", {{"position", {-2.0, 1.0, 0.0}}}}}}}});
+    const int idPadre = creados["ids"][0].get<int>();
+    const int idHijo = creados["ids"][1].get<int>();
+
+    // 1. Copiar subarbol completo de Menu -> Partida.
+    const json cop1 = estructurado(
+        s, "scene_object_copy_to_scene",
+        {{"proyecto", "CopiaEscenas"},
+         {"escenaOrigen", "Menu"},
+         {"escenaDestino", "Partida"},
+         {"id", idPadre}});
+    VERIFICAR_IGUAL(cop1["copiados"].get<int>(), 2);
+    VERIFICAR_IGUAL(cop1["reemplazados"].get<int>(), 0);
+    const int idNuevoPadre = cop1["idRaizNueva"].get<int>();
+    VERIFICAR(idNuevoPadre > 0);
+    VERIFICAR(cop1["mapaIds"].contains(std::to_string(idPadre)));
+    VERIFICAR(cop1["mapaIds"].contains(std::to_string(idHijo)));
+
+    const json leidoDest = estructurado(s, "scene_read", {{"proyecto", "CopiaEscenas"}, {"escena", "Partida"}});
+    VERIFICAR_IGUAL(leidoDest["total"].get<int>(), 3);  // raiz + padre + hijo
+    const json objDest = estructurado(
+        s, "scene_object_get",
+        {{"proyecto", "CopiaEscenas"}, {"escena", "Partida"}, {"id", idNuevoPadre}});
+    VERIFICAR_IGUAL(objDest["objeto"]["name"].get<std::string>(), nombreLargo);
+    VERIFICAR_IGUAL(objDest["objeto"]["tag"].get<std::string>(), std::string("Escenario"));
+
+    // 2. Copiar con reemplazarPorNombre=true y sin hijos: sustituye el subarbol previo por solo 1 objeto.
+    const json cop2 = estructurado(
+        s, "scene_object_copy_to_scene",
+        {{"proyecto", "CopiaEscenas"},
+         {"escenaOrigen", "Menu"},
+         {"escenaDestino", "Partida"},
+         {"nombre", nombreLargo},
+         {"incluirHijos", false},
+         {"reemplazarPorNombre", true}});
+    VERIFICAR_IGUAL(cop2["copiados"].get<int>(), 1);
+    VERIFICAR_IGUAL(cop2["reemplazados"].get<int>(), 1);
+    const json leidoDest2 = estructurado(s, "scene_read", {{"proyecto", "CopiaEscenas"}, {"escena", "Partida"}});
+    VERIFICAR_IGUAL(leidoDest2["total"].get<int>(), 2);  // raiz + copia sin hijos
+
+    // 3. Copiar dentro de la misma escena con nuevoNombre.
+    const json copMisma = estructurado(
+        s, "scene_object_copy_to_scene",
+        {{"proyecto", "CopiaEscenas"},
+         {"escenaOrigen", "Menu"},
+         {"escenaDestino", "Menu"},
+         {"id", idHijo},
+         {"nuevoNombre", "BrilloDer"}});
+    VERIFICAR_IGUAL(copMisma["copiados"].get<int>(), 1);
+    VERIFICAR(copMisma["idRaizNueva"].get<int>() != idHijo);
+
+    // 4. Validacion integral tras copias.
+    const json val = estructurado(s, "scenes_validate", {{"proyecto", "CopiaEscenas"}});
+    VERIFICAR(val["valido"].get<bool>());
+
+    // 5. Errores: raiz (id 0), sin id ni nombre, escena destino inexistente.
+    textoError(s, "scene_object_copy_to_scene",
+               {{"proyecto", "CopiaEscenas"}, {"escenaOrigen", "Menu"}, {"escenaDestino", "Partida"}, {"id", 0}});
+    textoError(s, "scene_object_copy_to_scene",
+               {{"proyecto", "CopiaEscenas"}, {"escenaOrigen", "Menu"}, {"escenaDestino", "Partida"}});
+    textoError(s, "scene_object_copy_to_scene",
+               {{"proyecto", "CopiaEscenas"}, {"escenaOrigen", "Menu"}, {"escenaDestino", "NoExiste"}, {"id", idPadre}});
+}

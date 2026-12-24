@@ -75,6 +75,7 @@ void registrarArchivos(Catalogo& catalogo);
 void registrarDiagnosticos(Catalogo& catalogo);
 void registrarAssets(Catalogo& catalogo);
 void registrarEscenas(Catalogo& catalogo);
+void registrarGuardado(Catalogo& catalogo);
 
 // Escena guardada de un proyecto, como scene_read sin filtros (para el recurso
 // funshi://proyecto/{nombre}/escena).

@@ -39,6 +39,7 @@ add_library(funshi_mcp_core STATIC
     ${SRC_DIR}/herramientas/Assets.cpp
     ${SRC_DIR}/herramientas/Escenas.cpp
     ${SRC_DIR}/herramientas/EscenasGestion.cpp
+    ${SRC_DIR}/herramientas/Guardado.cpp
     ${SRC_DIR}/recursos/Recursos.cpp
     ${SRC_DIR}/recursos/Prompts.cpp
     ${SRC_DIR}/util/Texto.cpp
@@ -51,7 +52,7 @@ add_library(funshi_mcp_core STATIC
 )
 target_include_directories(funshi_mcp_core PUBLIC ${SRC_DIR})
 target_compile_definitions(funshi_mcp_core PUBLIC
-    FUNSHI_MCP_VERSION="1.2.02")
+    FUNSHI_MCP_VERSION="1.2.03")
 target_link_libraries(funshi_mcp_core PUBLIC
     funshi_mcp_motor
     funshi_assets
